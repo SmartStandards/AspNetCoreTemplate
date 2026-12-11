@@ -112,7 +112,13 @@ namespace Microsoft.AspNetCore {
 
     private static bool TryFindLaunchSettingsFile(out string fileFullName) {
 
-      string executingLocation = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+      // the EXE dir (AppContext.BaseDirectory) is probed first, so that the lookup does not depend
+      // on the current directory (which is 'C:\Windows\System32' when running as Windows service)
+      string[] referenceDirectories = new string[] {
+        AppContext.BaseDirectory,
+        Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location),
+        Directory.GetCurrentDirectory()
+      };
 
       string[] potentialLaunchSettingsLocations = new string[] {
         "./", "./Properties/", "../Properties", "../../Properties"
@@ -120,16 +126,25 @@ namespace Microsoft.AspNetCore {
 
       string launchProfileFullFileName;
 
-      foreach (string locationProbe in potentialLaunchSettingsLocations) {
-        launchProfileFullFileName = Path.GetFullPath(Path.Combine(executingLocation, locationProbe, "launchSettings.json"));
-        Console.WriteLine(launchProfileFullFileName);
-        if (File.Exists(launchProfileFullFileName)) {
-          Console.WriteLine($"Found 'launchSettings.json' under '{Path.GetDirectoryName(launchProfileFullFileName)}'");
-          fileFullName = launchProfileFullFileName;
-          return true;
+      foreach (string referenceDirectory in referenceDirectories) {
+
+        if (string.IsNullOrWhiteSpace(referenceDirectory)) {
+          continue;
         }
+
+        foreach (string locationProbe in potentialLaunchSettingsLocations) {
+          launchProfileFullFileName = Path.GetFullPath(Path.Combine(referenceDirectory, locationProbe, "launchSettings.json"));
+          if (File.Exists(launchProfileFullFileName)) {
+            Console.WriteLine($"Found 'launchSettings.json' under '{Path.GetDirectoryName(launchProfileFullFileName)}'");
+            fileFullName = launchProfileFullFileName;
+            return true;
+          }
+        }
+
       }
-      throw new Exception($"Launch profile specified via command line argument, but no launchSettings.json file found at expected locations.");
+
+      fileFullName = null;
+      return false;
     }
 
     /// <summary>

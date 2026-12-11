@@ -15,7 +15,7 @@ using System.Web.UJMW;
 
 namespace Microsoft.AspNetCore {
 
-  public static class SmartStandardsCheapInitializer {
+  public static partial class SmartStandardsCheapInitializer {
 
     public static void OnConfigureServices(IServiceCollection services, IConfiguration config) {
 

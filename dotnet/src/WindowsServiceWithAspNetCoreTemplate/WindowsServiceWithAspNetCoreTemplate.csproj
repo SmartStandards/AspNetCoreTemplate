@@ -1,0 +1,83 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>TemplateWindowsServiceWebApi</AssemblyName>
+    <RootNamespace>TemplateNamespace</RootNamespace>
+    <Version>10.0.20</Version>
+    <Description>ASP.NET Core Web API which can be hosted by double-click, in IIS or as Windows service (incl. firewall rule and self-generated HTTPS certificates).</Description>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!-- own output dir, because appsettings.json / launchSettings.json would collide with the ones of 'AspNetCoreTemplate' -->
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
+    <OutputPath>..\..\dist\bin-net10.0-WindowsServiceWebApi\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Deterministic>false</Deterministic>
+    <NoWarn>1701;1702;1591</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
+    <OutputPath>..\..\dist\bin-net10.0-WindowsServiceWebApi\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Deterministic>false</Deterministic>
+    <NoWarn>1701;1702;1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Logs\**" />
+    <Content Remove="Logs\**" />
+    <EmbeddedResource Remove="Logs\**" />
+    <None Remove="Logs\**" />
+    <!-- the T4 templates are made for consumers (they download the sources from GitHub) -->
+    <Compile Remove="T4\**" />
+    <None Include="T4\*.tt" />
+  </ItemGroup>
+
+  <ItemGroup>
+
+    <!-- service lifetime (SCM start/stop -> IHostApplicationLifetime), no-op outside of the SCM -->
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
+
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
+
+    <PackageReference Include="UJMW.DynamicClient" Version="5.7.4" />
+    <PackageReference Include="UJMW.DynamicController" Version="5.7.4" />
+
+    <PackageReference Include="SmartStandards.AuthTokenHandling" Version="6.0.6" />
+    <PackageReference Include="SmartStandards.AuthTokenHandling.MvcSupport" Version="6.0.6" />
+
+    <PackageReference Include="SmartAmbience" Version="3.2.2" />
+    <PackageReference Include="SmartAmbience.MvcSupport" Version="3.2.2" />
+
+    <PackageReference Include="SmartStandards.Essentials" Version="1.0.1" />
+
+    <PackageReference Include="SmartStandards.Logging" Version="3.4.4" />
+    <PackageReference Include="SmartStandards.Logging.AspSupport" Version="3.4.4" />
+
+    <PackageReference Include="Snowflake44" Version="3.8.3" />
+
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- TODO: REMOVE THIS OR CHANGE IT TO A REAL PACKAGE REFERENCE ON 'SmartStandards.WebApiDependencies...' -->
+    <ProjectReference Include="..\WebApiDependencies.CheapInitializer\WebApiDependencies.CheapInitializer.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- single-file adapter (consumers embed it via 'T4\WindowsServiceAdapter.tt' of the WindowsServiceTemplate) -->
+    <Compile Include="..\WindowsServiceTemplate\WindowsServiceAdapter.cs" Link="WindowsServiceAdapter.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Properties\launchSettings.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <Import Project="..\AspNetCoreTemplate.Demo\AspNetCoreTemplate.Demo.projitems" Label="Shared" />
+
+</Project>

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>TemplateNamespace.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>False</IsPublishable>
+    <IsTestProject>true</IsTestProject>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest" Version="4.3.3" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\WebApiDependencies.CheapInitializer\WebApiDependencies.CheapInitializer.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- the single-file components are tested exactly as they are embedded into consumers -->
+    <Compile Include="..\..\src\WindowsServiceTemplate\WindowsServiceAdapter.cs" Link="Linked\WindowsServiceAdapter.cs" />
+    <Compile Include="..\..\src\WindowsServiceWithAspNetCoreTemplate\SelfHostingCertificateGenerator.cs" Link="Linked\SelfHostingCertificateGenerator.cs" />
+  </ItemGroup>
+
+</Project>

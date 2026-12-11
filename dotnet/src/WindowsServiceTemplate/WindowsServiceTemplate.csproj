@@ -1,0 +1,65 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>TemplateWindowsService</AssemblyName>
+    <RootNamespace>TemplateNamespace</RootNamespace>
+    <Title>TemplateWindowsService</Title>
+    <Description>Demo console utility which can run interactively, as foreground worker or as Windows service.</Description>
+    <Authors>SmartStandards</Authors>
+    <Company>SmartStandards</Company>
+    <Product>TemplateWindowsService</Product>
+    <IsPublishable>False</IsPublishable>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
+    <OutputPath>..\..\dist\bin-net10.0\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
+    <OutputPath>..\..\dist\bin-net10.0\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- required by WindowsServiceAdapter.cs -->
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
+    <!-- required by ConsoleAdapter.cs -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="T4\ConsoleAdapter.tt">
+      <Generator>TextTemplatingFileGenerator</Generator>
+      <LastGenOutput>ConsoleAdapter.cs</LastGenOutput>
+    </None>
+    <None Update="T4\WindowsServiceAdapter.tt">
+      <Generator>TextTemplatingFileGenerator</Generator>
+      <LastGenOutput>WindowsServiceAdapter.cs</LastGenOutput>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Service Include="{508349b6-6b84-4df5-91f0-309beebad82d}" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Update="T4\ConsoleAdapter.cs">
+      <DesignTime>True</DesignTime>
+      <AutoGen>True</AutoGen>
+      <DependentUpon>ConsoleAdapter.tt</DependentUpon>
+    </Compile>
+    <Compile Update="T4\WindowsServiceAdapter.cs">
+      <DesignTime>True</DesignTime>
+      <AutoGen>True</AutoGen>
+      <DependentUpon>WindowsServiceAdapter.tt</DependentUpon>
+    </Compile>
+  </ItemGroup>
+
+</Project>
