@@ -241,9 +241,11 @@ namespace TemplateNamespace {
     /// Prints a few lines on how to install / inspect / uninstall the current executable as Windows service
     /// (with the default service name as example). Intended for interactive starts, so that nobody is helpless
     /// without documentation. 'additionalInstallArgs' (e.g. 'LaunchProfile=SelfHost') and 'additionalUninstallSwitches'
-    /// (e.g. '[--remove-ca]') are appended to the example commandlines.
+    /// (e.g. '[--remove-ca]') are appended to the example commandlines, 'additionalHintLines' are printed below them.
     /// </summary>
-    public static void PrintInstallationHints(string additionalInstallArgs = null, string additionalUninstallSwitches = null) {
+    public static void PrintInstallationHints(
+      string additionalInstallArgs = null, string additionalUninstallSwitches = null, string[] additionalHintLines = null
+    ) {
 
       string exeName = Path.GetFileName(GetCurrentExecutablePath());
       string serviceName = GetDefaultServiceName();
@@ -263,6 +265,13 @@ namespace TemplateNamespace {
       Console.WriteLine("NOTE: this application supports to be installed as Windows service (elevated; service name and");
       Console.WriteLine("      display name directly after the switch, all other arguments are forwarded to the service):");
       Console.WriteLine("  " + exeName + " " + _InstallSwitch + " " + serviceName + " \"" + serviceName + " (Service)\"" + installArgs + " " + _StartSwitch + " [" + _ElevateSwitch + "]");
+
+      if (additionalHintLines != null) {
+        foreach (string hintLine in additionalHintLines) {
+          Console.WriteLine(hintLine);
+        }
+      }
+      Console.WriteLine();
       Console.WriteLine("Status / start / stop / uninstall (the service name can be omitted, if this EXE is installed only once):");
       Console.WriteLine("  " + exeName + " " + _StatusSwitch + " [" + serviceName + "]");
       Console.WriteLine("  " + exeName + " " + _StartServiceSwitch + " [" + serviceName + "] [" + _ElevateSwitch + "]");

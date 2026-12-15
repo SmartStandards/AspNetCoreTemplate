@@ -17,22 +17,142 @@ namespace Microsoft.AspNetCore {
 
   public class LaunchProfileHelper {
 
+    private const string _LaunchProfileMarkerFileName = "LaunchProfile.marker";
+
     private static bool _MissingLaunchProfileHintPrinted = false;
 
+    private static bool _MarkerUsageInfoPrinted = false;
+
+    /// <summary>
+    /// Picks the launch profile from a 'LaunchProfile=name' argument. If no such argument was given, the profile
+    /// persisted in the marker file 'LaunchProfile.marker' next to the EXE (written by 'ConfigureService LaunchProfile=name')
+    /// is used - except for Visual Studio starts ('ASPNETCORE_URLS' is set), which keep their own launch profile.
+    /// An explicit but empty 'LaunchProfile=' disables the marker file.
+    /// </summary>
     public static bool TryPickLaunchProfileFromCommandlineArgs(string[] args, out string launchProfile) {
 
       string foundArg = args.Where(
         (a) => a.StartsWith("LaunchProfile=", StringComparison.CurrentCultureIgnoreCase)
       ).FirstOrDefault();
 
-      if (foundArg == null || foundArg.IndexOf('=') > foundArg.Length - 2) {
+      if (foundArg == null) {
+
+        if (TryPickLaunchProfileFromMarkerFile(out launchProfile)) {
+          return true;
+        }
+
+        PrintMissingLaunchProfileHintIfRequired(args);
+        return false;
+      }
+
+      if (foundArg.IndexOf('=') > foundArg.Length - 2) {
         launchProfile = null;
         PrintMissingLaunchProfileHintIfRequired(args);
         return false;
       }
+
       launchProfile = foundArg.Substring(foundArg.IndexOf('=') + 1);
 
-      return true; ;
+      return true;
+    }
+
+    /// <summary>
+    /// Returns the full file name of the launch profile marker file (next to the EXE).
+    /// </summary>
+    public static string GetLaunchProfileMarkerFullFileName() {
+
+      return Path.Combine(AppContext.BaseDirectory, _LaunchProfileMarkerFileName);
+    }
+
+    /// <summary>
+    /// Reads the launch profile persisted in the marker file next to the EXE (first non-empty line).
+    /// </summary>
+    public static bool TryReadLaunchProfileMarker(out string launchProfile) {
+
+      launchProfile = null;
+
+      string markerFileName = GetLaunchProfileMarkerFullFileName();
+
+      if (!File.Exists(markerFileName)) {
+        return false;
+      }
+
+      string[] lines = File.ReadAllLines(markerFileName);
+
+      foreach (string line in lines) {
+
+        string trimmedLine = line.Trim();
+
+        if (trimmedLine.Length > 0) {
+          launchProfile = trimmedLine;
+          return true;
+        }
+
+      }
+
+      return false;
+    }
+
+    /// <summary>
+    /// Persists the given launch profile in the marker file next to the EXE
+    /// (an empty value deletes the marker file). Requires write access to the EXE directory.
+    /// </summary>
+    public static void WriteLaunchProfileMarker(string launchProfile) {
+
+      string markerFileName = GetLaunchProfileMarkerFullFileName();
+
+      if (string.IsNullOrWhiteSpace(launchProfile)) {
+
+        if (File.Exists(markerFileName)) {
+          File.Delete(markerFileName);
+        }
+
+        return;
+      }
+
+      File.WriteAllText(markerFileName, launchProfile.Trim() + Environment.NewLine);
+    }
+
+    /// <summary>
+    /// Returns the names of all profiles of the current 'launchSettings.json' (empty, if no file was found).
+    /// </summary>
+    public static string[] GetAvailableLaunchProfileNames() {
+
+      if (!TryFindLaunchSettingsFile(out string fullFileName, false)) {
+        return new string[] { };
+      }
+
+      JObject document = JObject.Parse(File.ReadAllText(fullFileName));
+      JObject profiles = document["profiles"] as JObject;
+
+      if (profiles == null) {
+        return new string[] { };
+      }
+
+      return profiles.Properties().Select((p) => p.Name).ToArray();
+    }
+
+    /// <summary>
+    /// Uses the marker file as fallback, unless Visual Studio (or anybody else) has set 'ASPNETCORE_URLS'.
+    /// </summary>
+    private static bool TryPickLaunchProfileFromMarkerFile(out string launchProfile) {
+
+      launchProfile = null;
+
+      if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS"))) {
+        return false;
+      }
+
+      if (!TryReadLaunchProfileMarker(out launchProfile)) {
+        return false;
+      }
+
+      if (!_MarkerUsageInfoPrinted) {
+        _MarkerUsageInfoPrinted = true;
+        Console.WriteLine($"Using launch profile '{launchProfile}' from marker file '{GetLaunchProfileMarkerFullFileName()}'");
+      }
+
+      return true;
     }
 
     /// <summary>
@@ -183,6 +303,11 @@ namespace Microsoft.AspNetCore {
 
     private static bool TryFindLaunchSettingsFile(out string fileFullName) {
 
+      return TryFindLaunchSettingsFile(out fileFullName, true);
+    }
+
+    private static bool TryFindLaunchSettingsFile(out string fileFullName, bool printLocation) {
+
       // the EXE dir (AppContext.BaseDirectory) is probed first, so that the lookup does not depend
       // on the current directory (which is 'C:\Windows\System32' when running as Windows service)
       string[] referenceDirectories = new string[] {
@@ -206,7 +331,11 @@ namespace Microsoft.AspNetCore {
         foreach (string locationProbe in potentialLaunchSettingsLocations) {
           launchProfileFullFileName = Path.GetFullPath(Path.Combine(referenceDirectory, locationProbe, "launchSettings.json"));
           if (File.Exists(launchProfileFullFileName)) {
-            Console.WriteLine($"Found 'launchSettings.json' under '{Path.GetDirectoryName(launchProfileFullFileName)}'");
+
+            if (printLocation) {
+              Console.WriteLine($"Found 'launchSettings.json' under '{Path.GetDirectoryName(launchProfileFullFileName)}'");
+            }
+
             fileFullName = launchProfileFullFileName;
             return true;
           }

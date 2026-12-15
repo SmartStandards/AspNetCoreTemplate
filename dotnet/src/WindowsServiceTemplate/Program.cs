@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using UJMW.CommandLineFacade;
 
 namespace TemplateNamespace {
 
@@ -59,12 +60,25 @@ namespace TemplateNamespace {
     }
 
     /// <summary>
-    /// Registers the application specific commands of the interactive console / one-shot invocation.
+    /// Registers the application specific commands of the interactive console / one-shot invocation
+    /// (= UI use cases for human operators). Kept separate from 'OnRegisterUjmwServices' by intention:
+    /// UI use cases and API are different contracts, overlaps must be declared explicitly (see epic chapter 8.7, D2).
     /// </summary>
     static partial void OnRegisterConsoleCommands(ConsoleAdapter consoleAdapter) {
 
       consoleAdapter.Title = "TemplateWindowsService (interactive mode)";
       consoleAdapter.RegisterInvokationTarget(new DemoCommands());
+
+    }
+
+    /// <summary>
+    /// Registers the services which are exposed via UJMW over stdio ('UJMW.CommandLineFacade')
+    /// (= API for other programs). In this template 'DemoCommands' is exposed on both channels -
+    /// a deliberate, explicit overlap, not an automatism (see epic chapter 8.7, D2).
+    /// </summary>
+    static partial void OnRegisterUjmwServices() {
+
+      CommandLineWrapper.RegisterService<DemoCommands>(() => new DemoCommands());
 
     }
 

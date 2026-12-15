@@ -20,16 +20,25 @@ namespace TemplateNamespace {
   /// </summary>
   public static class WindowsServiceAspNetCoreAdapter {
 
-    private const string _InstallSwitch = "--install-service";
+    private const string _InstallSwitch = "InstallService";
+    private const string _ConfigureSwitch = "ConfigureService";
+    private const string _LaunchProfileArgumentPrefix = "LaunchProfile=";
     private const string _RemoveCaSwitch = "--remove-ca";
-    private const string _ExampleLaunchProfile = "LaunchProfile=SelfHost";
+    private const string _DefaultExampleLaunchProfile = "SelfHost";
 
     /// <summary>
-    /// Handles service administration commands ('--install-service', '--uninstall-service', '--service-status', ...)
-    /// incl. certificate generation / removal. Returns true, if the process should exit with 'exitCode'.
+    /// Handles service administration commands ('InstallService', 'UninstallService', 'StartService', 'StopService',
+    /// 'ServiceStatus', ...) incl. certificate generation / removal and 'ConfigureService LaunchProfile=name'
+    /// (persists the launch profile in the marker file next to the EXE).
+    /// Returns true, if the process should exit with 'exitCode'.
     /// For interactive starts (no administration command) installation hints are printed.
     /// </summary>
     public static bool TryHandleServiceCommandlineArgs(string[] args, out int exitCode) {
+
+      if (args != null && args.Length > 0 && string.Equals(args[0], _ConfigureSwitch, StringComparison.OrdinalIgnoreCase)) {
+        exitCode = ConfigureService(args);
+        return true;
+      }
 
       WindowsServiceAdapter.AdditionalInstallActions = (context) => {
         return SelfHostingCertificateGenerator.EnsureForInstallation(context.ServiceArguments);
@@ -53,10 +62,132 @@ namespace TemplateNamespace {
       }
 
       if (Environment.UserInteractive) {
-        WindowsServiceAdapter.PrintInstallationHints(_ExampleLaunchProfile, "[" + _RemoveCaSwitch + "]");
+        PrintInstallationHints();
       }
 
       return false;
+    }
+
+    /// <summary>
+    /// Persists the launch profile given as 'LaunchProfile=name' in the marker file next to the EXE, so that every
+    /// start without 'LaunchProfile=' argument (double-click, Windows service) uses it. 'LaunchProfile=' (empty)
+    /// deletes the marker file; without argument the current state and the available profiles are printed.
+    /// </summary>
+    private static int ConfigureService(string[] args) {
+
+      string[] availableProfiles = LaunchProfileHelper.GetAvailableLaunchProfileNames();
+
+      string launchProfileArg = args.FirstOrDefault(
+        (arg) => arg.StartsWith(_LaunchProfileArgumentPrefix, StringComparison.OrdinalIgnoreCase)
+      );
+
+      if (launchProfileArg == null) {
+        PrintLaunchProfileConfiguration(availableProfiles);
+        return (int)WindowsServiceExitCode.Success;
+      }
+
+      string launchProfile = launchProfileArg.Substring(_LaunchProfileArgumentPrefix.Length).Trim();
+
+      if (launchProfile.Length > 0 && availableProfiles.Length > 0) {
+
+        string matchingProfile = availableProfiles.FirstOrDefault(
+          (profile) => string.Equals(profile, launchProfile, StringComparison.OrdinalIgnoreCase)
+        );
+
+        if (matchingProfile == null) {
+          Console.WriteLine("ERROR: launch profile '" + launchProfile + "' not found in 'launchSettings.json'.");
+          Console.WriteLine("Available launch profiles: " + string.Join(", ", availableProfiles));
+          return (int)WindowsServiceExitCode.InvalidArguments;
+        }
+
+        launchProfile = matchingProfile;
+      }
+
+      try {
+        LaunchProfileHelper.WriteLaunchProfileMarker(launchProfile);
+      } catch (UnauthorizedAccessException ex) {
+        Console.WriteLine("ERROR: " + ex.Message);
+        Console.WriteLine("The EXE directory is not writable - please retry from an elevated shell.");
+        return (int)WindowsServiceExitCode.AccessDenied;
+      }
+
+      if (launchProfile.Length == 0) {
+        Console.WriteLine("Launch profile marker file removed: '" + LaunchProfileHelper.GetLaunchProfileMarkerFullFileName() + "'");
+      } else {
+        Console.WriteLine("Launch profile '" + launchProfile + "' persisted in: '" + LaunchProfileHelper.GetLaunchProfileMarkerFullFileName() + "'");
+        Console.WriteLine("It is used by every start without explicit 'LaunchProfile=' argument (double-click, Windows service).");
+      }
+
+      Console.WriteLine("A running service picks up the change after a restart ('StopService' + 'StartService').");
+
+      return (int)WindowsServiceExitCode.Success;
+    }
+
+    /// <summary>
+    /// Prints the launch profile persisted in the marker file and the available launch profiles.
+    /// </summary>
+    private static void PrintLaunchProfileConfiguration(string[] availableProfiles) {
+
+      if (LaunchProfileHelper.TryReadLaunchProfileMarker(out string persistedProfile)) {
+        Console.WriteLine("Persisted launch profile: '" + persistedProfile + "' (" + LaunchProfileHelper.GetLaunchProfileMarkerFullFileName() + ")");
+      } else {
+        Console.WriteLine("No launch profile persisted (no marker file '" + LaunchProfileHelper.GetLaunchProfileMarkerFullFileName() + "').");
+      }
+
+      Console.WriteLine("Available launch profiles: " + string.Join(", ", availableProfiles));
+      Console.WriteLine("Usage: " + GetExeName() + " " + _ConfigureSwitch + " " + _LaunchProfileArgumentPrefix + "<name>   (empty name removes the marker file)");
+    }
+
+    /// <summary>
+    /// Prints the installation hints, whose example commandlines directly contain the launch profile
+    /// (persisted profile, else 'SelfHost', else the first available profile).
+    /// </summary>
+    private static void PrintInstallationHints() {
+
+      string[] availableProfiles = LaunchProfileHelper.GetAvailableLaunchProfileNames();
+      string exampleProfile = EvaluateExampleLaunchProfile(availableProfiles);
+
+      string[] launchProfileHints = new string[] {
+        "The launch profile (URLs + environment from 'launchSettings.json') should be given directly at installation",
+        "(available: " + string.Join(", ", availableProfiles) + "). To persist it for all starts of this EXE (marker file):",
+        "  " + GetExeName() + " " + _ConfigureSwitch + " " + _LaunchProfileArgumentPrefix + exampleProfile
+      };
+
+      WindowsServiceAdapter.PrintInstallationHints(
+        _LaunchProfileArgumentPrefix + exampleProfile, "[" + _RemoveCaSwitch + "]", launchProfileHints
+      );
+    }
+
+    /// <summary>
+    /// Picks the launch profile for the example commandlines.
+    /// </summary>
+    private static string EvaluateExampleLaunchProfile(string[] availableProfiles) {
+
+      if (LaunchProfileHelper.TryReadLaunchProfileMarker(out string persistedProfile)) {
+        return persistedProfile;
+      }
+
+      if (availableProfiles.Length == 0) {
+        return _DefaultExampleLaunchProfile;
+      }
+
+      string defaultProfile = availableProfiles.FirstOrDefault(
+        (profile) => string.Equals(profile, _DefaultExampleLaunchProfile, StringComparison.OrdinalIgnoreCase)
+      );
+
+      if (defaultProfile != null) {
+        return defaultProfile;
+      }
+
+      return availableProfiles[0];
+    }
+
+    /// <summary>
+    /// Returns the file name of the current executable (for example commandlines).
+    /// </summary>
+    private static string GetExeName() {
+
+      return System.IO.Path.GetFileName(Environment.ProcessPath);
     }
 
     /// <summary>

@@ -7,12 +7,14 @@
 <#@ output extension=".cs" #>
 <# 
 
-// This template provides an interactive console helper (public methods become console commands with
-// F1 help, TAB completion and history) without using NuGet packages of the SmartStandards AspNetCoreTemplate.
+// This template provides an interactive console helper (public methods become console commands with a
+// terminal-like line editor, F1 help, TAB completion and history) without using NuGet packages of the SmartStandards AspNetCoreTemplate.
+// With redirected streams, a pass-through keyword ('RegisterPassThroughKeyword', e.g. 'UJMW?') degrades the adapter
+// to a pure stdin/stdout proxy (coexistence with 'UJMW.CommandLineFacade', which is NOT required by this file).
 // Sources will directly be downloaded from git and aggregated into one monolithic .cs file.
 // Required NuGet package in the consuming project: 'Newtonsoft.Json'.
 
-string ttVersion = "1.0.0";
+string ttVersion = "1.1.0";
 
 bool ttVersionCheck = false;
 

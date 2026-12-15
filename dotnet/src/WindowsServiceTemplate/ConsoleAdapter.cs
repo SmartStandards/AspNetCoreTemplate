@@ -2,14 +2,17 @@ using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Xml.Linq;
 
 // Interactive console helper: public methods of registered objects become console commands.
-// Supports one-shot invocation (commandline args) and an interactive loop with
-// F1 help, TAB completion and command history. Only depends on 'Newtonsoft.Json'.
+// Supports one-shot invocation (commandline args) and an interactive loop with a terminal-like
+// line editor (cursor movement, HOME/END, DEL, BACKSPACE, editing within the line), F1 help,
+// TAB completion and command history. With redirected streams, a registered pass-through keyword
+// degrades the adapter to a pure stdin/stdout proxy. Only depends on 'Newtonsoft.Json'.
 
 namespace TemplateNamespace {
 
@@ -27,6 +30,13 @@ namespace TemplateNamespace {
     private string _Title = null;
     private string _Prompt = "> ";
     private bool _ExitRequested = false;
+
+    private string _PassThroughKeyword = null;
+    private Action<string, TextReader, TextWriter> _PassThroughHandler = null;
+
+    private int _LineStartLeft = 0;
+    private int _LineStartTop = 0;
+    private int _RenderedLength = 0;
 
     /// <summary>
     /// Creates a new adapter (the built-in commands 'help' and 'exit' are always available).
@@ -109,6 +119,49 @@ namespace TemplateNamespace {
         _Commands.Add(commandName, command);
       }
 
+    }
+
+    /// <summary>
+    /// Registers a keyword which degrades the adapter to a pure stdin/stdout proxy (e.g. 'UJMW?' for the coexistence
+    /// with 'UJMW.CommandLineFacade'). The keyword is only honored while the adapter runs on redirected streams and
+    /// has not written anything yet: it must exactly match (case-sensitive) the first word of the raw first line,
+    /// before any tokenizing, help, history or 'Unknown command' handling. The complete line is handed over to the
+    /// handler together with the raw input reader and output writer (e.g. 'Console.In' / 'Console.Out'). From then on,
+    /// the adapter neither reads nor writes anything; when the handler returns, the console loop ends.
+    /// The one-shot invocation via commandline args is NOT covered (this has to be decided in the hosting 'Main').
+    /// </summary>
+    /// <param name="keyword">the keyword (without whitespace)</param>
+    /// <param name="passThroughHandler">receives the first line (including the keyword), the input reader and the output writer</param>
+    public void RegisterPassThroughKeyword(string keyword, Action<string, TextReader, TextWriter> passThroughHandler) {
+
+      if (string.IsNullOrWhiteSpace(keyword) || keyword.Any((character) => char.IsWhiteSpace(character))) {
+        throw new ArgumentException("The pass-through keyword must not be empty or contain whitespace.", nameof(keyword));
+      }
+
+      if (passThroughHandler == null) {
+        throw new ArgumentNullException(nameof(passThroughHandler));
+      }
+
+      _PassThroughKeyword = keyword;
+      _PassThroughHandler = passThroughHandler;
+    }
+
+    /// <summary>
+    /// Returns true, if the first word of the raw line exactly matches the registered pass-through keyword.
+    /// </summary>
+    private bool IsPassThroughKeywordLine(string line) {
+
+      if (_PassThroughKeyword == null || _PassThroughHandler == null) {
+        return false;
+      }
+
+      int endOfFirstWord = 0;
+
+      while (endOfFirstWord < line.Length && !char.IsWhiteSpace(line[endOfFirstWord])) {
+        endOfFirstWord++;
+      }
+
+      return string.Equals(line.Substring(0, endOfFirstWord), _PassThroughKeyword, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -370,10 +423,17 @@ namespace TemplateNamespace {
     #region " Interactive Loop "
 
     /// <summary>
-    /// Runs the interactive loop until 'exit' is entered or ESC is pressed on an empty line.
-    /// Supports F1 (help for the current command), TAB (completion) and UP/DOWN (history).
+    /// Runs the console loop until 'exit' is entered, ESC is pressed on an empty line or stdin ends.
+    /// On an interactive console, a terminal-like line editor is used (LEFT/RIGHT, CTRL+LEFT/RIGHT, HOME/END,
+    /// DEL, BACKSPACE, INSERT, UP/DOWN history, TAB completion, F1 help). With redirected streams, the loop runs
+    /// in scripted mode (see the overload with 'input' and 'output').
     /// </summary>
     public void EnterConsoleLoop() {
+
+      if (!IsConsoleInteractive()) {
+        this.EnterConsoleLoop(Console.In, Console.Out);
+        return;
+      }
 
       _ExitRequested = false;
 
@@ -385,14 +445,7 @@ namespace TemplateNamespace {
 
       while (!_ExitRequested) {
 
-        string line;
-
-        if (IsConsoleInteractive()) {
-          line = this.ReadLineWithAssistance();
-        } else {
-          Console.Write(this.Prompt);
-          line = Console.ReadLine();
-        }
+        string line = this.ReadLineWithAssistance();
 
         if (line == null) {
           return;
@@ -412,16 +465,77 @@ namespace TemplateNamespace {
     }
 
     /// <summary>
-    /// Reads a line with F1 help, TAB completion and history. Returns null when ESC is pressed on an empty line.
+    /// Runs the console loop in scripted mode (no title, no hints, no prompt, no history) reading the lines
+    /// from 'input' until 'exit' is entered or the input ends. If the very first line starts with the registered
+    /// pass-through keyword, the line, 'input' and 'output' are handed over to the pass-through handler and the
+    /// loop ends when the handler returns - in this case the adapter itself neither reads nor writes anything.
+    /// Command results are written to 'Console.Out' (usually the same as 'output').
+    /// </summary>
+    /// <param name="input">the reader for the command lines (usually 'Console.In')</param>
+    /// <param name="output">the writer which is handed over to the pass-through handler (usually 'Console.Out')</param>
+    public void EnterConsoleLoop(TextReader input, TextWriter output) {
+
+      if (input == null) {
+        throw new ArgumentNullException(nameof(input));
+      }
+
+      if (output == null) {
+        throw new ArgumentNullException(nameof(output));
+      }
+
+      _ExitRequested = false;
+      bool isFirstLine = true;
+
+      while (!_ExitRequested) {
+
+        string line = input.ReadLine();
+
+        if (line == null) {
+          return;
+        }
+
+        if (isFirstLine && this.IsPassThroughKeywordLine(line)) {
+          _PassThroughHandler.Invoke(line, input, output);
+          return;
+        }
+
+        isFirstLine = false;
+
+        if (string.IsNullOrWhiteSpace(line)) {
+          continue;
+        }
+
+        this.InvokeCommand(line);
+      }
+
+    }
+
+    /// <summary>
+    /// Creates a reader which first returns the given (already consumed) line and then continues with 'remainingInput'.
+    /// Intended for pass-through handlers whose target can only consume a reader (e.g. by 'Console.SetIn(...)').
+    /// </summary>
+    public static TextReader CreateLineReplayingReader(string alreadyReadLine, TextReader remainingInput) {
+
+      if (remainingInput == null) {
+        throw new ArgumentNullException(nameof(remainingInput));
+      }
+
+      return new LineReplayingReader(alreadyReadLine, remainingInput);
+    }
+
+    /// <summary>
+    /// Reads a line with a terminal-like line editor, F1 help, TAB completion and history.
+    /// Returns null when ESC is pressed on an empty line.
     /// </summary>
     private string ReadLineWithAssistance() {
 
-      StringBuilder buffer = new StringBuilder();
+      ConsoleLineEditor editor = new ConsoleLineEditor();
       int historyIndex = _History.Count;
+      string historyDraft = string.Empty;
       string completionPrefix = null;
       int completionIndex = -1;
 
-      Console.Write(this.Prompt);
+      this.BeginLineRendering();
 
       while (true) {
 
@@ -433,30 +547,28 @@ namespace TemplateNamespace {
         }
 
         if (key.Key == ConsoleKey.Enter) {
+          editor.MoveEnd();
+          this.RenderLine(editor);
           Console.WriteLine();
-          return buffer.ToString();
+          return editor.Text;
         }
 
         if (key.Key == ConsoleKey.Escape) {
 
-          if (buffer.Length == 0) {
+          if (editor.Text.Length == 0) {
             Console.WriteLine();
             return null;
           }
 
-          this.ReplaceLine(buffer, string.Empty);
-
-        } else if (key.Key == ConsoleKey.Backspace) {
-
-          if (buffer.Length > 0) {
-            buffer.Length = buffer.Length - 1;
-            Console.Write("\b \b");
-          }
+          editor.SetText(string.Empty);
+          historyIndex = _History.Count;
 
         } else if (key.Key == ConsoleKey.F1) {
 
+          editor.MoveEnd();
+          this.RenderLine(editor);
           Console.WriteLine();
-          string[] tokens = Tokenize(buffer.ToString());
+          string[] tokens = Tokenize(editor.Text);
 
           if (tokens.Length > 0 && _Commands.ContainsKey(tokens[0])) {
             this.PrintCommandHelp(tokens[0]);
@@ -464,11 +576,11 @@ namespace TemplateNamespace {
             this.PrintHelp();
           }
 
-          Console.Write(this.Prompt + buffer.ToString());
+          this.BeginLineRendering();
 
         } else if (key.Key == ConsoleKey.Tab) {
 
-          string current = buffer.ToString();
+          string current = editor.Text;
 
           if (current.Contains(' ')) {
             continue;
@@ -482,44 +594,85 @@ namespace TemplateNamespace {
 
           if (candidates.Length > 0) {
             completionIndex = (completionIndex + 1) % candidates.Length;
-            this.ReplaceLine(buffer, candidates[completionIndex]);
+            editor.SetText(candidates[completionIndex]);
           }
 
         } else if (key.Key == ConsoleKey.UpArrow) {
 
           if (historyIndex > 0) {
+
+            if (historyIndex == _History.Count) {
+              historyDraft = editor.Text;
+            }
+
             historyIndex--;
-            this.ReplaceLine(buffer, _History[historyIndex]);
+            editor.SetText(_History[historyIndex]);
           }
 
         } else if (key.Key == ConsoleKey.DownArrow) {
 
           if (historyIndex < _History.Count - 1) {
             historyIndex++;
-            this.ReplaceLine(buffer, _History[historyIndex]);
-          } else {
+            editor.SetText(_History[historyIndex]);
+          } else if (historyIndex == _History.Count - 1) {
             historyIndex = _History.Count;
-            this.ReplaceLine(buffer, string.Empty);
+            editor.SetText(historyDraft);
           }
 
-        } else if (!char.IsControl(key.KeyChar)) {
-          buffer.Append(key.KeyChar);
-          Console.Write(key.KeyChar);
+        } else if (!editor.ProcessKey(key)) {
+          continue;
         }
 
+        this.RenderLine(editor);
       }
 
     }
 
     /// <summary>
-    /// Replaces the currently edited line on screen and in the buffer.
+    /// Writes the prompt and remembers the screen position where the edited text starts.
     /// </summary>
-    private void ReplaceLine(StringBuilder buffer, string newContent) {
+    private void BeginLineRendering() {
 
-      Console.Write(new string('\b', buffer.Length) + new string(' ', buffer.Length) + new string('\b', buffer.Length));
-      buffer.Clear();
-      buffer.Append(newContent);
-      Console.Write(newContent);
+      Console.Write(this.Prompt);
+      _LineStartLeft = Console.CursorLeft;
+      _LineStartTop = Console.CursorTop;
+      _RenderedLength = 0;
+    }
+
+    /// <summary>
+    /// Redraws the edited text (also when it wraps over multiple screen rows), clears the remainders of a longer
+    /// previous text and places the cursor at the editor position. Scrolling of the screen buffer is compensated by
+    /// re-evaluating the start row from the cursor position after writing.
+    /// </summary>
+    private void RenderLine(ConsoleLineEditor editor) {
+
+      int width = Console.BufferWidth;
+      string text = editor.Text;
+      int padding = Math.Max(0, _RenderedLength - text.Length);
+
+      Console.SetCursorPosition(_LineStartLeft, _LineStartTop);
+      Console.Write(text + new string(' ', padding));
+
+      int endIndex = _LineStartLeft + text.Length + padding;
+
+      if (endIndex > 0) {
+
+        int rowsBelowStart = endIndex / width;
+
+        // some terminals delay the wrap when the last column is written (cursor stays in the last column)
+        if (endIndex % width == 0 && Console.CursorLeft != 0) {
+          rowsBelowStart = rowsBelowStart - 1;
+        }
+
+        _LineStartTop = Math.Max(0, Console.CursorTop - rowsBelowStart);
+      }
+
+      _RenderedLength = text.Length;
+
+      int cursorIndex = _LineStartLeft + editor.CursorPosition;
+      int cursorTop = Math.Min(_LineStartTop + (cursorIndex / width), Console.BufferHeight - 1);
+
+      Console.SetCursorPosition(cursorIndex % width, cursorTop);
     }
 
     #endregion
@@ -835,6 +988,375 @@ namespace TemplateNamespace {
         }
       }
 
+    }
+
+    /// <summary>
+    /// A reader which first returns an already consumed line and then delegates to the remaining input.
+    /// </summary>
+    private class LineReplayingReader : TextReader {
+
+      private string _PendingLine;
+      private int _PendingPosition = 0;
+      private readonly TextReader _RemainingInput;
+
+      /// <summary>
+      /// Creates the reader ('alreadyReadLine' = null replays nothing).
+      /// </summary>
+      public LineReplayingReader(string alreadyReadLine, TextReader remainingInput) {
+
+        if (alreadyReadLine != null) {
+          _PendingLine = alreadyReadLine + "\n";
+        }
+
+        _RemainingInput = remainingInput;
+      }
+
+      /// <summary>
+      /// Returns the next character without consuming it.
+      /// </summary>
+      public override int Peek() {
+
+        if (_PendingLine != null) {
+          return _PendingLine[_PendingPosition];
+        }
+
+        return _RemainingInput.Peek();
+      }
+
+      /// <summary>
+      /// Reads the next character.
+      /// </summary>
+      public override int Read() {
+
+        if (_PendingLine != null) {
+
+          char character = _PendingLine[_PendingPosition];
+          _PendingPosition++;
+
+          if (_PendingPosition >= _PendingLine.Length) {
+            _PendingLine = null;
+          }
+
+          return character;
+        }
+
+        return _RemainingInput.Read();
+      }
+
+      /// <summary>
+      /// Reads the next line (the replayed line is returned without its line break).
+      /// </summary>
+      public override string ReadLine() {
+
+        if (_PendingLine != null) {
+
+          string line = _PendingLine.Substring(_PendingPosition, _PendingLine.Length - _PendingPosition - 1);
+          _PendingLine = null;
+
+          return line;
+        }
+
+        return _RemainingInput.ReadLine();
+      }
+
+    }
+
+  }
+
+  /// <summary>
+  /// The pure (screen independent) editing logic of the interactive line editor: a text with a cursor position
+  /// and the editing operations of a common terminal (insert/overwrite, cursor and word movement, HOME/END,
+  /// DEL, BACKSPACE, CTRL+BACKSPACE, CTRL+DEL, CTRL+HOME, CTRL+END).
+  /// </summary>
+  public class ConsoleLineEditor {
+
+    private readonly StringBuilder _Buffer = new StringBuilder();
+    private int _CursorPosition = 0;
+    private bool _OverwriteMode = false;
+
+    /// <summary>
+    /// The current text.
+    /// </summary>
+    public string Text {
+      get {
+        return _Buffer.ToString();
+      }
+    }
+
+    /// <summary>
+    /// The cursor position (0 = before the first character, Text.Length = behind the last character).
+    /// </summary>
+    public int CursorPosition {
+      get {
+        return _CursorPosition;
+      }
+    }
+
+    /// <summary>
+    /// True, if typed characters replace the character under the cursor (toggled by INSERT).
+    /// </summary>
+    public bool OverwriteMode {
+      get {
+        return _OverwriteMode;
+      }
+      set {
+        _OverwriteMode = value;
+      }
+    }
+
+    /// <summary>
+    /// Replaces the text and places the cursor at its end.
+    /// </summary>
+    public void SetText(string text) {
+
+      _Buffer.Clear();
+
+      if (text != null) {
+        _Buffer.Append(text);
+      }
+
+      _CursorPosition = _Buffer.Length;
+    }
+
+    /// <summary>
+    /// Applies an editing key. Returns false, if the key is not an editing key (nothing changed).
+    /// </summary>
+    public bool ProcessKey(ConsoleKeyInfo key) {
+
+      bool control = ((key.Modifiers & ConsoleModifiers.Control) != 0);
+
+      switch (key.Key) {
+
+        case ConsoleKey.LeftArrow:
+
+          if (control) {
+            this.MoveWordLeft();
+          } else {
+            this.MoveLeft();
+          }
+
+          return true;
+
+        case ConsoleKey.RightArrow:
+
+          if (control) {
+            this.MoveWordRight();
+          } else {
+            this.MoveRight();
+          }
+
+          return true;
+
+        case ConsoleKey.Home:
+
+          if (control) {
+            this.DeleteToStart();
+          } else {
+            this.MoveHome();
+          }
+
+          return true;
+
+        case ConsoleKey.End:
+
+          if (control) {
+            this.DeleteToEnd();
+          } else {
+            this.MoveEnd();
+          }
+
+          return true;
+
+        case ConsoleKey.Backspace:
+
+          if (control) {
+            this.DeleteWordLeft();
+          } else {
+            this.Backspace();
+          }
+
+          return true;
+
+        case ConsoleKey.Delete:
+
+          if (control) {
+            this.DeleteWordRight();
+          } else {
+            this.Delete();
+          }
+
+          return true;
+
+        case ConsoleKey.Insert:
+          _OverwriteMode = !_OverwriteMode;
+          return true;
+      }
+
+      if (key.KeyChar == '\0' || char.IsControl(key.KeyChar)) {
+        return false;
+      }
+
+      this.Type(key.KeyChar);
+
+      return true;
+    }
+
+    /// <summary>
+    /// Inserts (or overwrites in overwrite mode) a character at the cursor position.
+    /// </summary>
+    public void Type(char character) {
+
+      if (_OverwriteMode && _CursorPosition < _Buffer.Length) {
+        _Buffer[_CursorPosition] = character;
+      } else {
+        _Buffer.Insert(_CursorPosition, character);
+      }
+
+      _CursorPosition++;
+    }
+
+    /// <summary>
+    /// Deletes the character left of the cursor.
+    /// </summary>
+    public void Backspace() {
+
+      if (_CursorPosition > 0) {
+        _Buffer.Remove(_CursorPosition - 1, 1);
+        _CursorPosition--;
+      }
+
+    }
+
+    /// <summary>
+    /// Deletes the character under (right of) the cursor.
+    /// </summary>
+    public void Delete() {
+
+      if (_CursorPosition < _Buffer.Length) {
+        _Buffer.Remove(_CursorPosition, 1);
+      }
+
+    }
+
+    /// <summary>
+    /// Moves the cursor one character to the left.
+    /// </summary>
+    public void MoveLeft() {
+
+      if (_CursorPosition > 0) {
+        _CursorPosition--;
+      }
+
+    }
+
+    /// <summary>
+    /// Moves the cursor one character to the right.
+    /// </summary>
+    public void MoveRight() {
+
+      if (_CursorPosition < _Buffer.Length) {
+        _CursorPosition++;
+      }
+
+    }
+
+    /// <summary>
+    /// Moves the cursor to the start of the line.
+    /// </summary>
+    public void MoveHome() {
+      _CursorPosition = 0;
+    }
+
+    /// <summary>
+    /// Moves the cursor to the end of the line.
+    /// </summary>
+    public void MoveEnd() {
+      _CursorPosition = _Buffer.Length;
+    }
+
+    /// <summary>
+    /// Moves the cursor to the start of the current or previous word.
+    /// </summary>
+    public void MoveWordLeft() {
+      _CursorPosition = this.FindWordStartLeft();
+    }
+
+    /// <summary>
+    /// Moves the cursor to the start of the next word (or to the end of the line).
+    /// </summary>
+    public void MoveWordRight() {
+      _CursorPosition = this.FindWordStartRight();
+    }
+
+    /// <summary>
+    /// Deletes from the start of the current or previous word up to the cursor.
+    /// </summary>
+    public void DeleteWordLeft() {
+
+      int wordStart = this.FindWordStartLeft();
+      _Buffer.Remove(wordStart, _CursorPosition - wordStart);
+      _CursorPosition = wordStart;
+    }
+
+    /// <summary>
+    /// Deletes from the cursor up to the start of the next word.
+    /// </summary>
+    public void DeleteWordRight() {
+
+      int nextWordStart = this.FindWordStartRight();
+      _Buffer.Remove(_CursorPosition, nextWordStart - _CursorPosition);
+    }
+
+    /// <summary>
+    /// Deletes everything left of the cursor.
+    /// </summary>
+    public void DeleteToStart() {
+
+      _Buffer.Remove(0, _CursorPosition);
+      _CursorPosition = 0;
+    }
+
+    /// <summary>
+    /// Deletes everything right of the cursor.
+    /// </summary>
+    public void DeleteToEnd() {
+      _Buffer.Length = _CursorPosition;
+    }
+
+    /// <summary>
+    /// Returns the start index of the word left of the cursor (skipping whitespace first).
+    /// </summary>
+    private int FindWordStartLeft() {
+
+      int position = _CursorPosition;
+
+      while (position > 0 && char.IsWhiteSpace(_Buffer[position - 1])) {
+        position--;
+      }
+
+      while (position > 0 && !char.IsWhiteSpace(_Buffer[position - 1])) {
+        position--;
+      }
+
+      return position;
+    }
+
+    /// <summary>
+    /// Returns the start index of the next word right of the cursor (or the text length).
+    /// </summary>
+    private int FindWordStartRight() {
+
+      int position = _CursorPosition;
+
+      while (position < _Buffer.Length && !char.IsWhiteSpace(_Buffer[position])) {
+        position++;
+      }
+
+      while (position < _Buffer.Length && char.IsWhiteSpace(_Buffer[position])) {
+        position++;
+      }
+
+      return position;
     }
 
   }

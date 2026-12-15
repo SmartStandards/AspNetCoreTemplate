@@ -307,7 +307,9 @@ No setting is offered for this, because settings cannot be read before the conte
 
 ### 7.5 URLs and ports
 
-- Recommended: a launch profile `SelfHost` in `Properties/launchSettings.json` (copied to the output dir) with `applicationUrl` e.g. `https://*:5443;http://*:5080`, installed via `InstallService LaunchProfile=SelfHost`. The adapter stores all unrecognized args in the service `ImagePath`.
+installed via `InstallService LaunchProfile=SelfHost`. The adapter stores all unrecognized args in the service `ImagePath`.
+- Persisted launch profile (ASP variant only): `ConfigureService LaunchProfile=<name>` writes the marker file `LaunchProfile.marker` next to the EXE (validated against `launchSettings.json`). Every start without explicit `LaunchProfile=` (double-click, Windows service) then uses this profile. Priority: explicit `LaunchProfile=<name>` > marker file > ASP.NET Core defaults. An explicit empty `LaunchProfile=` disables the marker for that start; `ConfigureService LaunchProfile=` deletes it; `ConfigureService` without argument prints the persisted and available profiles. The marker is ignored if `ASPNETCORE_URLS` is set (Visual Studio starts). A running service picks up changes after a restart.
+- The interactive installation hints always show the launch profile directly in the `InstallService` example line (persisted profile, else `SelfHost`, else the first available profile) plus the matching `ConfigureService` line.
 - Alternative for operations: `Urls` or `Kestrel:Endpoints` in `appsettings.<Environment>.json` (no reinstall needed for port changes).
 - `localhost` bindings are not reachable from other machines; `*` is required for remote access (and triggers the firewall topic).
 - To verify: `LaunchProfileHelper.TryFindLaunchSettingsFile` must find the file next to the EXE independent of the current directory (fix in CheapInitializer if not).
@@ -399,6 +401,7 @@ The URL must use a host name contained in the certificate (e.g. `https://myserve
 | --- | --- |
 | Install and start ASP service | `TemplateWebApi.exe InstallService LaunchProfile=SelfHost --start` |
 | Custom name and display name | `TemplateWebApi.exe InstallService MyApi "My API" LaunchProfile=SelfHost` |
+| Persist the launch profile for all starts of the EXE | `TemplateWebApi.exe ConfigureService LaunchProfile=SelfHost` (empty value removes the marker file) |
 | Delayed start, no firewall rule | `... InstallService --start-type delayed-auto --no-firewall-rule` |
 | Replace a registration of another EXE | `... InstallService --force` |
 | Update after deploying a new version | `StopService`, copy files, `StartService` (registration unchanged); re-run `InstallService` only for changed args |
@@ -428,3 +431,76 @@ The URL must use a host name contained in the certificate (e.g. `https://myserve
 4. New project `WindowsServiceWithAspNetCoreTemplate` (copy of the ASP template's structure, links `WindowsServiceAdapter.cs`, references `Microsoft.Extensions.Hosting.WindowsServices`, launch profile `SelfHost`).
 5. `SelfHostingCertificateGenerator.cs` + `.tt` (mode `AutoGenerate`, 7.7) in the new project.
 6. Manual verification on a test machine: install, start, remote access via HTTPS without warning after trusting the CA, renewal, uninstall.
+
+## 8. Decision Basis: Hosting Dimension vs. Command Dimension (ConsoleAdapter and UJMW)
+
+Status: **decided (D2, see 8.7)** - this chapter collects the findings that were needed to decide how `ConsoleAdapter` and `UJMW.CommandLineFacade` relate to each other inside the templates.
+
+### 8.1 Two orthogonal dimensions
+
+An executable built from these templates has to answer two questions that are **independent of each other**:
+
+| Dimension | Question | Possible answers | Typical artifacts |
+| --- | --- | --- | --- |
+| Hosting dimension (*how does the EXE live?*) | Is the process hosted by the SCM or started directly? | Windows service **or** directly started EXE (double-click, console, script) | `WindowsServiceAdapter.cs`, `Run` mode, `WorkerThreadHost` |
+| Command dimension (*what does the EXE offer?*) | Does the EXE offer callable commands/services? | yes (= it is a *utility*) or no (pure worker/host) | registered command/service classes (e.g. `DemoCommands`) |
+
+Findings:
+
+- Inside the **hosting dimension** the forms are effectively mutually exclusive: once the EXE runs as an installed service, the interactive console is of no use for that process.
+- The **command dimension** is a different axis: the statement "I am a utility that offers commands" is valid regardless of the hosting form.
+- `WindowsServiceTemplate` is "neither fish nor fowl": it combines a service (hosting dimension) with commands (command dimension). This is legitimate, because the interactive mode makes sense for **both** EXE forms (direct start for diagnosis/administration of a service EXE, as well as for a pure utility).
+
+### 8.2 Two access channels to the same commands
+
+If an EXE offers commands, there are two consumers of these commands:
+
+| Channel | Consumer | Transport | Value binding |
+| --- | --- | --- | --- |
+| `ConsoleAdapter` (interactive / one-shot args / scripted stdin) | humans (and simple scripts) | typed text lines, line editor, F1/TAB/history | text tokens (positional / `name=value`) -> parameter types, JSON only for complex values |
+| `UJMW.CommandLineFacade` | machines (other programs, UJMW clients) | stdin/stdout protocol, handshake `UJMW? #INFO` | JSON arguments, JSON results, `#taskId` correlation |
+
+Principle derived from this: **every EXE that offers commands should also be addressable via UJMW.** The UJMW dependency is therefore justified by the command dimension, not by the hosting dimension. `ConsoleAdapter` itself stays **UJMW-agnostic**; the coexistence is solved by the keyword + lambda pass-through (`RegisterPassThroughKeyword`), which hands the raw first line, stdin reader and stdout writer over to the UJMW facade.
+
+### 8.3 Observed weakness in the current wire-up
+
+`Program.cs` of `WindowsServiceTemplate` registers the same command class twice:
+
+- `OnRegisterConsoleCommands()` -> `consoleAdapter.RegisterInvokationTarget(new DemoCommands())`
+- `OnRegisterUjmwServices()` -> `CommandLineWrapper.RegisterService<DemoCommands>(() => new DemoCommands())`
+
+Consequences: the two channels can drift apart (a command is forgotten on one side), and two independent invocation/binding engines exist side by side.
+
+### 8.4 Options
+
+| # | Option | ConsoleAdapter standalone (console only, no UJMW)? | Effort / risk | Assessment |
+| --- | --- | --- | --- | --- |
+| O1 | Status quo: two registrations, two engines | yes | none | drift risk, duplicate wire-up in every application |
+| O2 | **Single registration** in `Program.cs` (one list of command targets); `Program.Main.cs` feeds the same targets into `ConsoleAdapter` **and** UJMW | yes | small, only `Program.cs` / `Program.Main.cs` | removes the drift; both engines remain |
+| O3 | `ConsoleAdapter` becomes pure UI + text parser; invocation is delegated through an abstraction (invoker delegate/interface) with the current reflection invoker as built-in default; the host may plug in a UJMW-based invoker | yes (default invoker) | medium, API change of the T4 single file | one invocation truth possible, but more indirection |
+| O4 | `ConsoleAdapter` invokes exclusively through UJMW | **no** | medium | violates the UJMW-agnostic principle; breaks console-only consumers - rejected |
+
+### 8.5 Considerations for the decision
+
+- The **shared truth** that matters is the *command contract* (which targets/methods are exposed), not the invocation mechanics. `MethodInfo.Invoke` itself is trivial; the real logic lives in the **binding**, and that binding is inherently channel specific (text tokens for humans vs. JSON for machines).
+- Delegating the console invocation to UJMW (O3/O4) would only unify the binding if the console first converted its tokens into JSON - this changes the human-facing semantics (e.g. `loud=yes`, positional values) and couples the console to the UJMW result format.
+- The UJMW facade currently works on the global `Console` streams and writes its results itself; it does not return result objects to a caller. Using it as an in-process invoker for the console would need additional UJMW API.
+- Console-only consumers (utilities without any machine interface) must keep working without the UJMW package; therefore any option must keep a built-in invocation path inside `ConsoleAdapter`.
+
+### 8.6 Proposed default (superseded by 8.7)
+
+O2 now (single registration, both channels fed from it, `ConsoleAdapter` unchanged and standalone). O3 only if a real need for a single invocation/binding engine shows up later.
+
+### 8.7 Decision D2: keep the registrations separate (O1, made explicit)
+
+**D2: the console channel and the UJMW channel keep separate registrations.** The double registration observed in 8.3 is not treated as a weakness but as an **intended, explicit overlap**.
+
+Rationale: as in any real design, *UI use cases* (what a human operator should be able to do interactively) and the *API* (what other programs may call) are different contracts. They may overlap, but they do not have to - a command may be useful for humans only (diagnosis, installation helpers), or an API method may be unsuitable for interactive use (JSON-heavy signatures, machine-only workflows). A single automatic registration (O2) would silently couple both contracts.
+
+Consequences:
+
+- `Program.cs` keeps `OnRegisterConsoleCommands()` (UI use cases) and `OnRegisterUjmwServices()` (API) as two separate, application-specific wire-ups.
+- Where both channels expose the same class (as `DemoCommands` in the template), this overlap is a deliberate, visible decision of the application - not an automatism.
+- `ConsoleAdapter` keeps its own built-in reflection invocation and stays usable without UJMW; the coexistence remains limited to the keyword + lambda pass-through.
+- O2 and O3 are not pursued; O4 stays rejected.
+
