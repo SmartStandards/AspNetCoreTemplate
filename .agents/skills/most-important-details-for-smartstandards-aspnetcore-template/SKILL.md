@@ -87,7 +87,11 @@ Precedence (later wins): `appsettings.json` → `appsettings.<Environment>.json`
 
 ## SmartStandardsCheapInitializer (Overview)
 
-`SmartStandardsCheapInitializer.OnConfigureServices` / `OnRunApplication` provide a default wiring: SmartStandards logging, controllers, UJMW (`UseCombinedDynamicAssembly`), SmartStandards-flavored Swagger (`AddSwaggerGenSmartStandardsFlavored`), static files, SmartAmbience `UseAmbientFieldAdapterMiddleware`, developer exception page unless setting `ProdMode` is `true`, HTTPS redirection, permissive CORS, authorization, `MapControllers`.
+`SmartStandardsCheapInitializer.OnConfigureServices` / `OnRunApplication` provide a default wiring: SmartStandards logging, `IpBasedClientGuard`, controllers, UJMW (`UseCombinedDynamicAssembly`), SmartStandards-flavored Swagger (`AddSwaggerGenSmartStandardsFlavored`), static files, SmartAmbience `UseAmbientFieldAdapterMiddleware`, developer exception page unless setting `ProdMode` is `true`, HTTPS redirection, permissive CORS, authorization, `MapControllers`.
+
+## IpBasedClientGuard (allow list and call limits)
+
+`IpBasedClientGuard.Register(services, config)` (public; files `IpBasedClientGuard.cs`, `ClientGuard/*.cs`) is called by the CheapInitializer and prepends its middleware as the first one via `IStartupFilter`. Top-level settings `AllowedClients`, `ClientPerIpCallLimit`, `ClientAlloverCallLimit`, `ClientThrottleDelay`, `ClientForwardedHeaderTrustedProxies`; missing = open/unlimited (no middleware inserted); read once at startup, invalid syntax throws. The templates set `AllowedClients: localhost;{HOSTNAME}` - other machines get 403 until the setting is extended. Loopback and requests without peer address (in-memory hosting) are always allowed. Technology-neutral rules: skill `lightweight-http-transport-protection`; full documentation: `doc/ip-based-client-guard.md`; tests: `dotnet/test/SelfHosting.Tests/IpBasedClientGuardTests.cs` (`InternalsVisibleTo`). Log event kind ids 61000-61099.
 
 ## Swagger Security per API Group (`AddSwaggerGenSmartStandardsFlavored`)
 

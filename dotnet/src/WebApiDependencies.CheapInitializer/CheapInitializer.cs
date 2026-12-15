@@ -21,6 +21,9 @@ namespace Microsoft.AspNetCore {
 
       services.AddSmartStandardsLogging(config);
 
+      //lightweight allow list / rate limit protection (inserted as first middleware via IStartupFilter)
+      IpBasedClientGuard.Register(services, config);
+
       services.AddControllers();
 
       UjmwHostConfiguration.UseCombinedDynamicAssembly = true;

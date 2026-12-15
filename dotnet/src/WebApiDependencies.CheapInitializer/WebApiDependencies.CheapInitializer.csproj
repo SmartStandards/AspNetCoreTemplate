@@ -97,6 +97,11 @@
   
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- the internal IpBasedClientGuard engine is unit tested directly -->
+    <InternalsVisibleTo Include="SelfHosting.Tests" />
+  </ItemGroup>
+
   <!-- IMPORTANT: this package is made for the ASP.NET Core ecosystem ONLY -->
   <Target Name="EnsureAspNetCore" BeforeTargets="Build">
     <Error Condition="!Exists('$(MSBuildProjectFullPath)') OR '$(TargetFrameworkIdentifier)' == '.NETFramework'" Text="This package requires ASP.NET Core (FrameworkReference to 'Microsoft.AspNetCore.App')." />
