@@ -1,6 +1,7 @@
-using Microsoft.AspNetCore;
+﻿using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.SelfHosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
@@ -10,13 +11,13 @@ using System.IO;
 namespace TemplateNamespace.Tests {
 
   /// <summary>
-  /// Tests for the generic self-hosting convenience of the SmartStandardsCheapInitializer
+  /// Tests for the generic self-hosting convenience of SmartStandardsSelfHosting
   /// (content root evaluation, certificate mode evaluation, HTTPS URL removal).
   /// Not parallelized, because the current directory and the EXE directory are process-wide state.
   /// </summary>
   [TestClass]
   [DoNotParallelize]
-  public class CheapInitializerSelfHostingTests {
+  public class SmartStandardsSelfHostingTests {
 
     private string _TempDirectory;
 
@@ -61,7 +62,7 @@ namespace TemplateNamespace.Tests {
       };
 
       foreach (string[] args in variants) {
-        bool moved = SmartStandardsCheapInitializer.TryEvaluateSelfHostingContentRoot(args, out string contentRoot);
+        bool moved = SmartStandardsSelfHosting.TryEvaluateSelfHostingContentRoot(args, out string contentRoot);
         Assert.IsFalse(moved, string.Join(" ", args));
         Assert.IsNull(contentRoot);
       }
@@ -74,7 +75,7 @@ namespace TemplateNamespace.Tests {
       File.WriteAllText(Path.Combine(_TempDirectory, "appsettings.json"), "{}");
       Directory.SetCurrentDirectory(_TempDirectory);
 
-      bool moved = SmartStandardsCheapInitializer.TryEvaluateSelfHostingContentRoot(new string[0], out string contentRoot);
+      bool moved = SmartStandardsSelfHosting.TryEvaluateSelfHostingContentRoot(new string[0], out string contentRoot);
 
       Assert.IsFalse(moved);
       Assert.IsNull(contentRoot);
@@ -91,7 +92,7 @@ namespace TemplateNamespace.Tests {
 
       Directory.SetCurrentDirectory(_TempDirectory);
 
-      bool moved = SmartStandardsCheapInitializer.TryEvaluateSelfHostingContentRoot(null, out string contentRoot);
+      bool moved = SmartStandardsSelfHosting.TryEvaluateSelfHostingContentRoot(null, out string contentRoot);
 
       Assert.IsFalse(moved);
       Assert.IsNull(contentRoot);
@@ -111,7 +112,7 @@ namespace TemplateNamespace.Tests {
 
       try {
 
-        bool moved = SmartStandardsCheapInitializer.TryEvaluateSelfHostingContentRoot(new string[] { "LaunchProfile=SelfHost" }, out string contentRoot);
+        bool moved = SmartStandardsSelfHosting.TryEvaluateSelfHostingContentRoot(new string[] { "LaunchProfile=SelfHost" }, out string contentRoot);
 
         Assert.IsTrue(moved);
         Assert.AreEqual(AppContext.BaseDirectory, contentRoot);
@@ -129,32 +130,32 @@ namespace TemplateNamespace.Tests {
     [TestMethod]
     public void GetConfiguredSelfHostingCertificateMode_ReturnsTrimmedValueOrEmpty() {
 
-      Assert.AreEqual(string.Empty, SmartStandardsCheapInitializer.GetConfiguredSelfHostingCertificateMode(BuildConfiguration(null)));
+      Assert.AreEqual(string.Empty, SmartStandardsSelfHosting.GetConfiguredSelfHostingCertificateMode(BuildConfiguration(null)));
 
       IConfiguration blank = BuildConfiguration(new Dictionary<string, string> { { "SelfHosting:Certificate:Mode", "   " } });
-      Assert.AreEqual(string.Empty, SmartStandardsCheapInitializer.GetConfiguredSelfHostingCertificateMode(blank));
+      Assert.AreEqual(string.Empty, SmartStandardsSelfHosting.GetConfiguredSelfHostingCertificateMode(blank));
 
       IConfiguration padded = BuildConfiguration(new Dictionary<string, string> { { "SelfHosting:Certificate:Mode", " AutoGenerate " } });
-      Assert.AreEqual("AutoGenerate", SmartStandardsCheapInitializer.GetConfiguredSelfHostingCertificateMode(padded));
+      Assert.AreEqual("AutoGenerate", SmartStandardsSelfHosting.GetConfiguredSelfHostingCertificateMode(padded));
     }
 
     [TestMethod]
     public void HasExplicitKestrelEndpointCertificate_DetectsOnlyEndpointsWithCertificate() {
 
       IConfiguration none = BuildConfiguration(null);
-      Assert.IsFalse(SmartStandardsCheapInitializer.HasExplicitKestrelEndpointCertificate(none));
+      Assert.IsFalse(SmartStandardsSelfHosting.HasExplicitKestrelEndpointCertificate(none));
 
       IConfiguration withoutCertificate = BuildConfiguration(new Dictionary<string, string> {
         { "Kestrel:Endpoints:Https:Url", "https://*:5443" }
       });
-      Assert.IsFalse(SmartStandardsCheapInitializer.HasExplicitKestrelEndpointCertificate(withoutCertificate));
+      Assert.IsFalse(SmartStandardsSelfHosting.HasExplicitKestrelEndpointCertificate(withoutCertificate));
 
       IConfiguration withCertificate = BuildConfiguration(new Dictionary<string, string> {
         { "Kestrel:Endpoints:Http:Url", "http://*:5080" },
         { "Kestrel:Endpoints:Https:Url", "https://*:5443" },
         { "Kestrel:Endpoints:Https:Certificate:Path", "server.pfx" }
       });
-      Assert.IsTrue(SmartStandardsCheapInitializer.HasExplicitKestrelEndpointCertificate(withCertificate));
+      Assert.IsTrue(SmartStandardsSelfHosting.HasExplicitKestrelEndpointCertificate(withCertificate));
     }
 
     #endregion
@@ -203,6 +204,42 @@ namespace TemplateNamespace.Tests {
       builder.RemoveHttpsUrls("test");
 
       Assert.AreEqual(before, builder.WebHost.GetSetting(WebHostDefaults.ServerUrlsKey));
+    }
+
+    #endregion
+
+    #region " LaunchProfileHelper.EvaluateListeningUrlsFromCommandlineArgs "
+
+    [TestMethod]
+    public void EvaluateListeningUrls_UrlsArgument_WinsOverEverything() {
+
+      string[] urls;
+      string source;
+
+      LaunchProfileHelper.EvaluateListeningUrlsFromCommandlineArgs(
+        new string[] { "LaunchProfile=DoesNotMatter", "--urls", "http://*:1234; https://*:1235" }, out urls, out source
+      );
+
+      CollectionAssert.AreEqual(new string[] { "http://*:1234", "https://*:1235" }, urls);
+      StringAssert.Contains(source, "--urls");
+
+      LaunchProfileHelper.EvaluateListeningUrlsFromCommandlineArgs(
+        new string[] { "--urls=http://*:4711" }, out urls, out source
+      );
+
+      CollectionAssert.AreEqual(new string[] { "http://*:4711" }, urls);
+    }
+
+    [TestMethod]
+    public void EvaluateListeningUrls_NothingGiven_ReturnsAspNetCoreDefault() {
+
+      string[] urls;
+      string source;
+
+      LaunchProfileHelper.EvaluateListeningUrlsFromCommandlineArgs(new string[0], out urls, out source);
+
+      CollectionAssert.AreEqual(new string[] { "http://localhost:5000" }, urls);
+      StringAssert.Contains(source, "default");
     }
 
     #endregion

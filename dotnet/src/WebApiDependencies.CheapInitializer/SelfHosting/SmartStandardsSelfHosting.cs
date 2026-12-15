@@ -7,14 +7,16 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography.X509Certificates;
 
-namespace Microsoft.AspNetCore {
+namespace Microsoft.AspNetCore.SelfHosting {
 
   /// <summary>
   /// Generic (Windows-service agnostic) convenience for self-hosted ASP.NET Core EXEs:
   /// content root next to the EXE, 'LaunchProfile=' support, branch specific configuration
   /// and loading of a configured server certificate (section 'SelfHosting:Certificate').
+  /// This is a lower (earlier) initialization level than the 'SmartStandardsCheapInitializer',
+  /// which only wires up services and middlewares of an already created host.
   /// </summary>
-  public static partial class SmartStandardsCheapInitializer {
+  public static class SmartStandardsSelfHosting {
 
     private const string _CertificateSectionName = "SelfHosting:Certificate";
 

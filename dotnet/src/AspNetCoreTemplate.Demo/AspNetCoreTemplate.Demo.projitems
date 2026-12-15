@@ -12,7 +12,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)Contract\IMyDemoService.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Controllers\HelloWorldController.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)LogMessages.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)Programm.Configure.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Program.Configure.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Services\MyDemoService.cs" />
   </ItemGroup>
 </Project>

@@ -8,7 +8,7 @@ Implementation state:
 - `T4/WindowsServiceAdapter.tt` and `T4/ConsoleAdapter.tt` embed the sources into consuming projects (excluded from compilation in the demo project; the raw GitHub URLs only resolve after pushing to branch `10.0`).
 - `AspNetCoreTemplate/Program.cs` is unchanged again (the commented opt-in lines were removed per D1).
 - `WebApiDependencies.CheapInitializer/CheapInitializer.SelfHosting.cs`: `CreateSelfHostingBuilder(args)` (content root rule 7.4, `LaunchProfile=`, branch config), `UseConfiguredSelfHostingCertificate()` (modes `None`/`Store`/`File`), `UseSelfHostingCertificate(cert)`, `RemoveHttpsUrls(reason)`. `LaunchProfileHelper` now finds `launchSettings.json` next to the EXE independent of the current directory and no longer throws inside the lookup.
-- `WindowsServiceAdapter.cs`: `AdditionalInstallActions` / `AdditionalUninstallActions` hooks (`WindowsServiceInstallContext`), program-based firewall rule on install (default on, `CreateFirewallRuleOnInstall`, opt-out `--no-firewall-rule`), removal on uninstall, commands `--open-firewall` / `--close-firewall`.
+- `WindowsServiceAdapter.cs`: `AdditionalInstallActions` / `AdditionalUninstallActions` hooks (`WindowsServiceInstallContext`), program-based firewall rule on install (default on, `CreateFirewallRuleOnInstall`, opt-out `--no-firewall-rule`), removal on uninstall, commands `OpenFirewall` / `CloseFirewall`.
 - `dotnet/src/WindowsServiceWithAspNetCoreTemplate` (EXE `TemplateWindowsServiceWebApi`, output `dist/bin-net10.0-WindowsServiceWebApi`): wire-up per 7.3, links `WindowsServiceAdapter.cs`, references `Microsoft.Extensions.Hosting.WindowsServices`, launch profile `SelfHost` (`https://*:5443;http://*:5080`), `SelfHostingCertificateGenerator.cs` + `T4/SelfHostingCertificateGenerator.tt` (mode `AutoGenerate`, `/ca.crt`, uninstall switch `--remove-ca`). `appsettings.Local.json` sets `Mode = Default` so Visual Studio keeps using the dev certificate.
 - Not yet verified: real SCM install/start/stop, firewall rule, certificate generation and browser trust (requires an elevated shell / test machine), Linux run.
 
@@ -199,7 +199,7 @@ Each question carries a proposed default (assumption) until it is answered.
 | Q3 | How is `ConsoleAdapter` embedded? | same file, second file + own `.tt`, leading source stays in KVU | Second file `ConsoleAdapter.cs` + own `.tt` in the demo project (it is useful without services, too); KVU later consumes it from here. |
 | Q4 | Does `AspNetCoreTemplate/Program.cs` get opt-in lines? | yes in the template, only documentation, separate ASP demo project | **Superseded by D1 (chapter 7.1):** a separate template project `WindowsServiceWithAspNetCoreTemplate`; `AspNetCoreTemplate` stays free of service code (the commented opt-in lines added during the first implementation are to be removed again). |
 | Q5 | Is the "trick" from SmartCoreFx the one meant (mode decision before `ServiceBase.Run`, legacy via `Environment.UserInteractive`, new via `services.exe` parent check)? | yes, no (search again) | Yes. |
-| Q6 | Command-line switch names (must not collide with ASP configuration args like `LaunchProfile=` or `--urls`)? | e.g. `--install-service [name] [displayName]`, `--uninstall-service [name]`, `--force` | As listed; the Util additionally exposes `InstallService` / `UninstallService` / `ServiceStatus` as interactive commands. |
+| Q6 | Command-line switch names (must not collide with ASP configuration args like `LaunchProfile=` or `--urls`)? | e.g. `InstallService [name] [displayName]`, `UninstallService [name]`, `--force` | **Decided (homogenized):** commands are PascalCase without dashes, like `Run` / `LaunchProfile=`: `InstallService`, `UninstallService`, `StartService`, `StopService`, `ServiceStatus`, `OpenFirewall`, `CloseFirewall` (case-insensitive; the old `--install-service` spelling is no longer accepted). Options keep the `--` prefix (`--force`, `--start`, `--start-type`, `--description`, `--no-firewall-rule`, `--elevate`, `--remove-ca`). Without a service name, `UninstallService` / `StartService` / `StopService` / `ServiceStatus` look up the services whose `ImagePath` points to the current EXE: exactly one match is used automatically; with several matches the candidate names are printed as ready-to-use commandlines and exit code 1 is returned. The Util additionally exposes the same commands interactively. |
 | Q7 | Default service name and account? | name from assembly title/product, from EXE name; LocalSystem, virtual account `NT SERVICE\<name>` | Name = EXE file name without extension; account = LocalSystem; start type = `auto` (`delayed-auto` optional). |
 | Q8 | Linux: only "never throw", or also systemd integration (`AddSystemd()`)? | no-op only, systemd too | No-op only in this epic; systemd as a later epic. |
 | Q9 | Self-elevation (UAC `runas`) when install is started without admin rights? | yes, no (just report) | Report clearly and return a dedicated exit code; self-elevation optional behind `--elevate`. |
@@ -248,37 +248,32 @@ Behavior of the `WindowsServiceWithAspNetCoreTemplate` EXE per start context:
 | Start context | Content root | URLs from | Certificate | Firewall |
 | --- | --- | --- | --- | --- |
 | Visual Studio (`dotnet run`, launch profile) | project dir (unchanged) | launch profile | dev certificate | none (localhost) |
-| Double-click | EXE dir (7.4) | `Urls` / `Kestrel:Endpoints` in appsettings, else `http://localhost:5000` | from settings (7.7); `AutoGenerate` without admin rights and without existing certificate: HTTP only + hint (Q16) | Windows prompt appears only when listening on `*`; `--open-firewall` as convenience |
+| Double-click | EXE dir (7.4) | `Urls` / `Kestrel:Endpoints` in appsettings, else `http://localhost:5000` | from settings (7.7); `AutoGenerate` without admin rights and without existing certificate: HTTP only + hint (Q16) | Windows prompt appears only when listening on `*`; `OpenFirewall` as convenience |
 | `TemplateWebApi.exe LaunchProfile=SelfHost` | EXE dir | launch profile `SelfHost` | from settings | as above |
 | Windows service | EXE dir | args stored at install (e.g. `LaunchProfile=SelfHost`) or appsettings | from settings / generated at install | rule created at install |
-| `--install-service ...` / `--uninstall-service` | n/a (exits before the host is built) | n/a | generated at install if configured | created / removed |
+| `InstallService ...` / `UninstallService` | n/a (exits before the host is built) | n/a | generated at install if configured | created / removed |
 | IIS | site dir (unchanged) | IIS bindings | IIS bindings | IIS |
 | Linux | EXE dir rule applies too | appsettings / env | from settings (file mode) | n/a |
 
 ### 7.3 Wire-up (walkthrough)
 
-Target shape of `WindowsServiceWithAspNetCoreTemplate/Program.cs` (pseudo code, order matters):
+Implemented shape of `WindowsServiceWithAspNetCoreTemplate/Program.Main.cs` (order matters; the glue lives in the T4 single file `WindowsServiceAspNetCoreAdapter.cs`, the application half in the shared `Program.Configure.cs`):
 
 ```csharp
 public static int Main(string[] args) {
 
-  // 1. admin commands exit before anything ASP related is built
-  WindowsServiceAdapter.AdditionalInstallActions = (context) => SelfHostingCertificateGenerator.EnsureForInstallation(context);
-  if (WindowsServiceAdapter.TryHandleServiceCommandlineArgs(args, out int serviceExitCode)) {
+  // admin commands (incl. certificate hooks) exit before anything ASP related is built; prints install hints otherwise
+  if (WindowsServiceAspNetCoreAdapter.TryHandleServiceCommandlineArgs(args, out int serviceExitCode)) {
     return serviceExitCode;
   }
 
-  // 2. CheapInitializer: content root, LaunchProfile=, branch config (identical for all start contexts)
-  WebApplicationBuilder builder = SmartStandardsCheapInitializer.CreateSelfHostingBuilder(args);
-
-  // 3. service lifetime (no-op unless started by the SCM)
-  builder.Services.AddWindowsService();
-
-  // 4. configured certificate (no-op without settings)
-  builder.UseConfiguredSelfHostingCertificate();
+  // SmartStandardsSelfHosting.CreateSelfHostingBuilder (namespace Microsoft.AspNetCore.SelfHosting)
+  // + AddWindowsService() + configured / auto-generated certificate
+  WebApplicationBuilder builder = WindowsServiceAspNetCoreAdapter.CreateBuilder(args);
 
   OnConfigureServices(builder.Services, builder.Configuration);
   WebApplication app = builder.Build();
+  WindowsServiceAspNetCoreAdapter.UseSelfHostingMiddlewares(app);
   OnRunApplication(app, ...);
   app.Run();
   return 0;
@@ -312,7 +307,7 @@ No setting is offered for this, because settings cannot be read before the conte
 
 ### 7.5 URLs and ports
 
-- Recommended: a launch profile `SelfHost` in `Properties/launchSettings.json` (copied to the output dir) with `applicationUrl` e.g. `https://*:5443;http://*:5080`, installed via `--install-service LaunchProfile=SelfHost`. The adapter stores all unrecognized args in the service `ImagePath`.
+- Recommended: a launch profile `SelfHost` in `Properties/launchSettings.json` (copied to the output dir) with `applicationUrl` e.g. `https://*:5443;http://*:5080`, installed via `InstallService LaunchProfile=SelfHost`. The adapter stores all unrecognized args in the service `ImagePath`.
 - Alternative for operations: `Urls` or `Kestrel:Endpoints` in `appsettings.<Environment>.json` (no reinstall needed for port changes).
 - `localhost` bindings are not reachable from other machines; `*` is required for remote access (and triggers the firewall topic).
 - To verify: `LaunchProfileHelper.TryFindLaunchSettingsFile` must find the file next to the EXE independent of the current directory (fix in CheapInitializer if not).
@@ -322,9 +317,9 @@ No setting is offered for this, because settings cannot be read before the conte
 | Case | Behavior |
 | --- | --- |
 | Listening only on `localhost` | nothing needed, no prompt |
-| Double-click, listening on `*` | Windows shows its own "allow access" prompt once per EXE path; additionally `TemplateWebApi.exe --open-firewall --elevate` creates the rule explicitly |
-| `--install-service` | creates an inbound allow rule **per program** (`netsh advfirewall firewall add rule name="<serviceName>" dir=in action=allow program="<exe>" enable=yes`), so port changes need no rule changes; opt-out `--no-firewall-rule` |
-| `--uninstall-service` | removes the rule by name |
+| Double-click, listening on `*` | Windows shows its own "allow access" prompt once per EXE path; additionally `TemplateWebApi.exe OpenFirewall --elevate` creates the rule explicitly |
+| `InstallService` | creates an inbound allow rule **per program** (`netsh advfirewall firewall add rule name="<serviceName>" dir=in action=allow program="<exe>" enable=yes`), so port changes need no rule changes; opt-out `--no-firewall-rule` |
+| `UninstallService` | removes the rule by name |
 | Domain policies (GPO) | may override local rules - report, do not fight |
 
 No automatic elevation prompt on every double-click start (UAC on each start would be unacceptable).
@@ -378,7 +373,7 @@ If `Kestrel:Endpoints:*:Certificate` is configured explicitly, the ASP default w
 #### Walkthrough: administrator (installation)
 
 1. Configure `SelfHosting:Certificate:Mode = AutoGenerate` (and `AdditionalHostNames` for DNS aliases) in `appsettings.json`.
-2. Elevated shell: `TemplateWebApi.exe --install-service LaunchProfile=SelfHost --start`.
+2. Elevated shell: `TemplateWebApi.exe InstallService LaunchProfile=SelfHost --start`.
 3. Output shows the generated certificate, its host names and the path of `<serviceName>-RootCA.crt`.
 4. Tell the users to download `http://<host>:<httpPort>/ca.crt` (or distribute the file via share / mail) - or roll it out via GPO to all domain clients (Computer Configuration -> Windows Settings -> Security Settings -> Public Key Policies -> Trusted Root Certification Authorities).
 
@@ -402,14 +397,15 @@ The URL must use a host name contained in the certificate (e.g. `https://myserve
 
 | Goal | Command (elevated or with `--elevate`) |
 | --- | --- |
-| Install and start ASP service | `TemplateWebApi.exe --install-service LaunchProfile=SelfHost --start` |
-| Custom name and display name | `TemplateWebApi.exe --install-service MyApi "My API" LaunchProfile=SelfHost` |
-| Delayed start, no firewall rule | `... --install-service --start-type delayed-auto --no-firewall-rule` |
-| Replace a registration of another EXE | `... --install-service --force` |
-| Update after deploying a new version | stop service, copy files, start service (registration unchanged); re-run `--install-service` only for changed args |
-| Status | `TemplateWebApi.exe --service-status` |
-| Uninstall | `TemplateWebApi.exe --uninstall-service` |
-| Util worker as service | `TemplateWindowsService.exe --install-service --start` |
+| Install and start ASP service | `TemplateWebApi.exe InstallService LaunchProfile=SelfHost --start` |
+| Custom name and display name | `TemplateWebApi.exe InstallService MyApi "My API" LaunchProfile=SelfHost` |
+| Delayed start, no firewall rule | `... InstallService --start-type delayed-auto --no-firewall-rule` |
+| Replace a registration of another EXE | `... InstallService --force` |
+| Update after deploying a new version | `StopService`, copy files, `StartService` (registration unchanged); re-run `InstallService` only for changed args |
+| Start / stop (name resolved automatically if the EXE is installed only once) | `TemplateWebApi.exe StartService` / `TemplateWebApi.exe StopService [name]` |
+| Status | `TemplateWebApi.exe ServiceStatus` |
+| Uninstall | `TemplateWebApi.exe UninstallService` |
+| Util worker as service | `TemplateWindowsService.exe InstallService --start` |
 
 ### 7.9 Troubleshooting
 
@@ -428,7 +424,7 @@ The URL must use a host name contained in the certificate (e.g. `https://myserve
 
 1. Remove the commented service opt-in lines from `AspNetCoreTemplate/Program.cs` again (D1).
 2. CheapInitializer: `CreateSelfHostingBuilder(args)` (7.4, 7.5 incl. `launchSettings.json` lookup next to the EXE) and `UseConfiguredSelfHostingCertificate()` (modes `None`/`Store`/`File`, no-op without settings).
-3. `WindowsServiceAdapter.cs`: `AdditionalInstallActions` / uninstall hook, firewall rule on install/uninstall, `--no-firewall-rule`, `--open-firewall`.
+3. `WindowsServiceAdapter.cs`: `AdditionalInstallActions` / uninstall hook, firewall rule on install/uninstall, `--no-firewall-rule`, `OpenFirewall`.
 4. New project `WindowsServiceWithAspNetCoreTemplate` (copy of the ASP template's structure, links `WindowsServiceAdapter.cs`, references `Microsoft.Extensions.Hosting.WindowsServices`, launch profile `SelfHost`).
 5. `SelfHostingCertificateGenerator.cs` + `.tt` (mode `AutoGenerate`, 7.7) in the new project.
 6. Manual verification on a test machine: install, start, remote access via HTTPS without warning after trusting the CA, renewal, uninstall.

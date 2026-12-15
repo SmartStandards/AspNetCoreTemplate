@@ -17,6 +17,8 @@ namespace Microsoft.AspNetCore {
 
   public class LaunchProfileHelper {
 
+    private static bool _MissingLaunchProfileHintPrinted = false;
+
     public static bool TryPickLaunchProfileFromCommandlineArgs(string[] args, out string launchProfile) {
 
       string foundArg = args.Where(
@@ -25,11 +27,80 @@ namespace Microsoft.AspNetCore {
 
       if (foundArg == null || foundArg.IndexOf('=') > foundArg.Length - 2) {
         launchProfile = null;
+        PrintMissingLaunchProfileHintIfRequired(args);
         return false;
       }
       launchProfile = foundArg.Substring(foundArg.IndexOf('=') + 1);
 
       return true; ;
+    }
+
+    /// <summary>
+    /// Prints (once per process and only for interactive starts) how to select a launch profile,
+    /// if neither 'LaunchProfile=' nor '--urls' nor 'ASPNETCORE_URLS' was given
+    /// (Visual Studio sets 'ASPNETCORE_URLS' itself, so the hint only appears for direct EXE starts).
+    /// </summary>
+    private static void PrintMissingLaunchProfileHintIfRequired(string[] args) {
+
+      if (_MissingLaunchProfileHintPrinted || !Environment.UserInteractive) {
+        return;
+      }
+
+      bool hasUrlsArgument = args.Any((a) => a.StartsWith("--urls", StringComparison.OrdinalIgnoreCase));
+      bool hasUrlsVariable = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS"));
+
+      if (hasUrlsArgument || hasUrlsVariable) {
+        return;
+      }
+
+      _MissingLaunchProfileHintPrinted = true;
+
+      string exeName = Path.GetFileName(Environment.ProcessPath);
+
+      Console.WriteLine("HINT: no launch profile given - ASP.NET Core defaults apply (http://localhost:5000, no HTTPS).");
+      Console.WriteLine("      Select a profile from 'launchSettings.json' (URLs + environment) like this:");
+      Console.WriteLine("        " + exeName + " LaunchProfile=<ProfileName>");
+    }
+
+    /// <summary>
+    /// Evaluates the listening URLs which result from the given commandline args:
+    /// '--urls' wins over 'LaunchProfile=', otherwise the ASP.NET Core default 'http://localhost:5000' applies.
+    /// 'source' describes where the URLs come from (for console output).
+    /// </summary>
+    public static void EvaluateListeningUrlsFromCommandlineArgs(string[] args, out string[] urls, out string source) {
+
+      for (int i = 0; i < args.Length; i++) {
+
+        string arg = args[i];
+
+        if (string.Equals(arg, "--urls", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) {
+          urls = args[i + 1].Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+          source = "argument '--urls'";
+          return;
+        }
+
+        if (arg.StartsWith("--urls=", StringComparison.OrdinalIgnoreCase)) {
+          urls = arg.Substring("--urls=".Length).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+          source = "argument '--urls'";
+          return;
+        }
+
+      }
+
+      if (TryPickLaunchProfileFromCommandlineArgs(args, out string launchProfile)) {
+
+        LaunchProfileHelper launchProfileHelper = CreateForCurrentLaunchsettingsJson();
+
+        if (launchProfileHelper.TryGetUrlsFromLaunchProfile(launchProfile, out string[] profileUrls)) {
+          urls = profileUrls;
+          source = "launch profile '" + launchProfile + "' (launchSettings.json)";
+          return;
+        }
+
+      }
+
+      urls = new string[] { "http://localhost:5000" };
+      source = "ASP.NET Core default - no 'LaunchProfile=' or '--urls' given";
     }
 
     public static LaunchProfileHelper CreateEmpty() {

@@ -45,9 +45,15 @@ namespace TemplateNamespace {
   /// </summary>
   public static class WindowsServiceAdapter {
 
-    private const string _InstallSwitch = "--install-service";
-    private const string _UninstallSwitch = "--uninstall-service";
-    private const string _StatusSwitch = "--service-status";
+    // commands (PascalCase, like 'LaunchProfile=' and 'Run'); options keep the '--' prefix
+    private const string _InstallSwitch = "InstallService";
+    private const string _UninstallSwitch = "UninstallService";
+    private const string _StartServiceSwitch = "StartService";
+    private const string _StopServiceSwitch = "StopService";
+    private const string _StatusSwitch = "ServiceStatus";
+    private const string _OpenFirewallSwitch = "OpenFirewall";
+    private const string _CloseFirewallSwitch = "CloseFirewall";
+
     private const string _ForceSwitch = "--force";
     private const string _ElevateSwitch = "--elevate";
     private const string _StartSwitch = "--start";
@@ -55,8 +61,6 @@ namespace TemplateNamespace {
     private const string _StartTypeSwitch = "--start-type";
     private const string _DescriptionSwitch = "--description";
     private const string _NoFirewallRuleSwitch = "--no-firewall-rule";
-    private const string _OpenFirewallSwitch = "--open-firewall";
-    private const string _CloseFirewallSwitch = "--close-firewall";
 
     private const int _OperationTimeoutSeconds = 30;
     private const int _ErrorServiceMarkedForDelete = 1072;
@@ -99,7 +103,7 @@ namespace TemplateNamespace {
     }
 
     /// <summary>
-    /// Default for creating an inbound firewall rule for the executable on '--install-service'
+    /// Default for creating an inbound firewall rule for the executable on 'InstallService'
     /// (can be suppressed per call with '--no-firewall-rule'). Default: true.
     /// </summary>
     public static bool CreateFirewallRuleOnInstall {
@@ -233,17 +237,53 @@ namespace TemplateNamespace {
       return serviceName;
     }
 
+    /// <summary>
+    /// Prints a few lines on how to install / inspect / uninstall the current executable as Windows service
+    /// (with the default service name as example). Intended for interactive starts, so that nobody is helpless
+    /// without documentation. 'additionalInstallArgs' (e.g. 'LaunchProfile=SelfHost') and 'additionalUninstallSwitches'
+    /// (e.g. '[--remove-ca]') are appended to the example commandlines.
+    /// </summary>
+    public static void PrintInstallationHints(string additionalInstallArgs = null, string additionalUninstallSwitches = null) {
+
+      string exeName = Path.GetFileName(GetCurrentExecutablePath());
+      string serviceName = GetDefaultServiceName();
+
+      string installArgs = string.Empty;
+      string uninstallSwitches = string.Empty;
+
+      if (!string.IsNullOrWhiteSpace(additionalInstallArgs)) {
+        installArgs = " " + additionalInstallArgs.Trim();
+      }
+
+      if (!string.IsNullOrWhiteSpace(additionalUninstallSwitches)) {
+        uninstallSwitches = " " + additionalUninstallSwitches.Trim();
+      }
+
+      Console.WriteLine("--------------------------------------------------------------------------------");
+      Console.WriteLine("NOTE: this application supports to be installed as Windows service (elevated; service name and");
+      Console.WriteLine("      display name directly after the switch, all other arguments are forwarded to the service):");
+      Console.WriteLine("  " + exeName + " " + _InstallSwitch + " " + serviceName + " \"" + serviceName + " (Service)\"" + installArgs + " " + _StartSwitch + " [" + _ElevateSwitch + "]");
+      Console.WriteLine("Status / start / stop / uninstall (the service name can be omitted, if this EXE is installed only once):");
+      Console.WriteLine("  " + exeName + " " + _StatusSwitch + " [" + serviceName + "]");
+      Console.WriteLine("  " + exeName + " " + _StartServiceSwitch + " [" + serviceName + "] [" + _ElevateSwitch + "]");
+      Console.WriteLine("  " + exeName + " " + _StopServiceSwitch + " [" + serviceName + "] [" + _ElevateSwitch + "]");
+      Console.WriteLine("  " + exeName + " " + _UninstallSwitch + " [" + serviceName + "]" + uninstallSwitches + " [" + _ElevateSwitch + "]");
+      Console.WriteLine("--------------------------------------------------------------------------------");
+    }
+
     #endregion
 
     #region " Commandline Handling "
 
     /// <summary>
-    /// Handles the service administration switches ('--install-service [name] [displayName]',
-    /// '--uninstall-service [name]', '--service-status [name]' plus the options '--force', '--start',
-    /// '--start-type auto|delayed-auto|demand|disabled', '--description text', '--no-firewall-rule', '--elevate')
-    /// and the firewall commands '--open-firewall [name]' / '--close-firewall [name]'.
-    /// Returns false (and leaves everything untouched) if none of these switches is present.
-    /// For '--install-service' all unrecognized arguments are forwarded as service start arguments.
+    /// Handles the service administration commands ('InstallService [name] [displayName]',
+    /// 'UninstallService [name]', 'StartService [name]', 'StopService [name]', 'ServiceStatus [name]' plus the options
+    /// '--force', '--start', '--start-type auto|delayed-auto|demand|disabled', '--description text', '--no-firewall-rule',
+    /// '--elevate') and the firewall commands 'OpenFirewall [name]' / 'CloseFirewall [name]' (case-insensitive).
+    /// Without a name, Uninstall/Start/Stop/Status use the service registered for the current executable
+    /// (if it is registered more than once, the candidate names are printed).
+    /// Returns false (and leaves everything untouched) if none of these commands is present.
+    /// For 'InstallService' all unrecognized arguments are forwarded as service start arguments.
     /// </summary>
     public static bool TryHandleServiceCommandlineArgs(string[] args, out int exitCode) {
 
@@ -293,6 +333,10 @@ namespace TemplateNamespace {
 
       } else if (command == _UninstallSwitch) {
         exitCode = UninstallService(serviceName, args);
+      } else if (command == _StartServiceSwitch) {
+        exitCode = StartService(serviceName);
+      } else if (command == _StopServiceSwitch) {
+        exitCode = StopService(serviceName);
       } else if (command == _OpenFirewallSwitch) {
         exitCode = OpenFirewall(serviceName);
       } else if (command == _CloseFirewallSwitch) {
@@ -335,9 +379,18 @@ namespace TemplateNamespace {
 
         string arg = args[i];
 
-        if (command == null && IsAnySwitch(arg, _InstallSwitch, _UninstallSwitch, _StatusSwitch, _OpenFirewallSwitch, _CloseFirewallSwitch)) {
+        string matchingCommand = null;
 
-          command = arg.ToLowerInvariant();
+        if (command == null) {
+          matchingCommand = GetMatchingSwitch(
+            arg, _InstallSwitch, _UninstallSwitch, _StartServiceSwitch, _StopServiceSwitch,
+            _StatusSwitch, _OpenFirewallSwitch, _CloseFirewallSwitch
+          );
+        }
+
+        if (matchingCommand != null) {
+
+          command = matchingCommand;
 
           if (command == _InstallSwitch) {
             positionalBudget = 2;
@@ -409,6 +462,20 @@ namespace TemplateNamespace {
       }
 
       forwardedArgs = remainingArgs.ToArray();
+    }
+
+    /// <summary>
+    /// Returns the (normalized) switch matching the given argument case-insensitively or null.
+    /// </summary>
+    private static string GetMatchingSwitch(string arg, params string[] switches) {
+
+      foreach (string candidate in switches) {
+        if (string.Equals(arg, candidate, StringComparison.OrdinalIgnoreCase)) {
+          return candidate;
+        }
+      }
+
+      return null;
     }
 
     /// <summary>
@@ -674,7 +741,7 @@ namespace TemplateNamespace {
       }
 
       if (startAfterInstall) {
-        return StartService(serviceName);
+        return StartServiceAndWait(serviceName);
       }
 
       return (int)WindowsServiceExitCode.Success;
@@ -699,8 +766,10 @@ namespace TemplateNamespace {
         return (int)WindowsServiceExitCode.NotSupported;
       }
 
-      if (string.IsNullOrWhiteSpace(serviceName)) {
-        serviceName = GetDefaultServiceName();
+      int resolveExitCode;
+
+      if (!TryResolveServiceName(ref serviceName, _UninstallSwitch, true, out resolveExitCode)) {
+        return resolveExitCode;
       }
 
       WindowsServiceRegistrationInfo existingRegistration = GetServiceRegistration(serviceName);
@@ -903,8 +972,10 @@ namespace TemplateNamespace {
         return (int)WindowsServiceExitCode.NotSupported;
       }
 
-      if (string.IsNullOrWhiteSpace(serviceName)) {
-        serviceName = GetDefaultServiceName();
+      int resolveExitCode;
+
+      if (!TryResolveServiceName(ref serviceName, _StatusSwitch, true, out resolveExitCode)) {
+        return resolveExitCode;
       }
 
       WindowsServiceRegistrationInfo registration = GetServiceRegistration(serviceName);
@@ -971,10 +1042,156 @@ namespace TemplateNamespace {
     }
 
     /// <summary>
+    /// Returns the names of all services registered for the current executable (empty on non-Windows platforms).
+    /// </summary>
+    public static string[] FindServiceNamesOfCurrentExecutable() {
+
+      List<string> serviceNames = new List<string>();
+
+      if (!OperatingSystem.IsWindows()) {
+        return serviceNames.ToArray();
+      }
+
+      string currentExecutablePath = GetCurrentExecutablePath();
+      ServiceController[] services = ServiceController.GetServices();
+
+      try {
+
+        foreach (ServiceController service in services) {
+
+          string imagePath = ReadImagePath(service.ServiceName);
+
+          if (IsSameExecutable(ExtractExecutablePath(imagePath), currentExecutablePath)) {
+            serviceNames.Add(service.ServiceName);
+          }
+
+        }
+
+      } finally {
+        DisposeAll(services);
+      }
+
+      return serviceNames.ToArray();
+    }
+
+    /// <summary>
+    /// Resolves an omitted service name: if the current executable is registered exactly once, that service is used.
+    /// If it is registered several times, the candidate names are printed and false is returned (InvalidArguments).
+    /// If it is not registered at all, the default service name is used ('fallbackToDefaultName') or
+    /// false is returned (OperationFailed).
+    /// </summary>
+    private static bool TryResolveServiceName(ref string serviceName, string command, bool fallbackToDefaultName, out int exitCode) {
+
+      exitCode = (int)WindowsServiceExitCode.Success;
+
+      if (!string.IsNullOrWhiteSpace(serviceName)) {
+        return true;
+      }
+
+      string[] candidates = FindServiceNamesOfCurrentExecutable();
+
+      if (candidates.Length == 1) {
+        serviceName = candidates[0];
+        return true;
+      }
+
+      if (candidates.Length > 1) {
+
+        string exeName = Path.GetFileName(GetCurrentExecutablePath());
+        WriteError("This executable is installed as several services - please pass one of these names:");
+
+        foreach (string candidate in candidates) {
+          WriteError("  " + exeName + " " + command + " " + candidate);
+        }
+
+        exitCode = (int)WindowsServiceExitCode.InvalidArguments;
+        return false;
+      }
+
+      if (fallbackToDefaultName) {
+        serviceName = GetDefaultServiceName();
+        return true;
+      }
+
+      WriteError("This executable is not installed as service (pass a service name explicitly, if it was registered differently).");
+      exitCode = (int)WindowsServiceExitCode.OperationFailed;
+      return false;
+    }
+
+    /// <summary>
+    /// Starts the given service (or the service registered for the current executable, if no name is given)
+    /// and waits until it is running. Requires administrative privileges.
+    /// </summary>
+    public static int StartService(string serviceName) {
+
+      if (!OperatingSystem.IsWindows()) {
+        WriteError("Windows services are only supported on Windows.");
+        return (int)WindowsServiceExitCode.NotSupported;
+      }
+
+      int resolveExitCode;
+
+      if (!TryResolveServiceName(ref serviceName, _StartServiceSwitch, false, out resolveExitCode)) {
+        return resolveExitCode;
+      }
+
+      if (GetServiceRegistration(serviceName) == null) {
+        WriteError("Service '" + serviceName + "' is not installed.");
+        return (int)WindowsServiceExitCode.OperationFailed;
+      }
+
+      if (!IsAdministrator()) {
+        WriteError("Administrative privileges are required to start a service (retry with '" + _ElevateSwitch + "').");
+        return (int)WindowsServiceExitCode.AccessDenied;
+      }
+
+      return StartServiceAndWait(serviceName);
+    }
+
+    /// <summary>
+    /// Stops the given service (or the service registered for the current executable, if no name is given)
+    /// and waits until it is stopped (its processes are killed if it does not stop in time).
+    /// Requires administrative privileges.
+    /// </summary>
+    public static int StopService(string serviceName) {
+
+      if (!OperatingSystem.IsWindows()) {
+        WriteError("Windows services are only supported on Windows.");
+        return (int)WindowsServiceExitCode.NotSupported;
+      }
+
+      int resolveExitCode;
+
+      if (!TryResolveServiceName(ref serviceName, _StopServiceSwitch, false, out resolveExitCode)) {
+        return resolveExitCode;
+      }
+
+      WindowsServiceRegistrationInfo registration = GetServiceRegistration(serviceName);
+
+      if (registration == null) {
+        WriteError("Service '" + serviceName + "' is not installed.");
+        return (int)WindowsServiceExitCode.OperationFailed;
+      }
+
+      if (!IsAdministrator()) {
+        WriteError("Administrative privileges are required to stop a service (retry with '" + _ElevateSwitch + "').");
+        return (int)WindowsServiceExitCode.AccessDenied;
+      }
+
+      if (!StopServiceAndWait(serviceName, registration.ExecutablePath)) {
+        WriteError("The service could not be stopped.");
+        return (int)WindowsServiceExitCode.OperationFailed;
+      }
+
+      WriteSuccess("Service '" + serviceName + "' is stopped.");
+      return (int)WindowsServiceExitCode.Success;
+    }
+
+    /// <summary>
     /// Starts the given service and waits until it is running.
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private static int StartService(string serviceName) {
+    private static int StartServiceAndWait(string serviceName) {
 
       WriteInfo("Starting service '" + serviceName + "'...");
 
@@ -1962,10 +2179,7 @@ namespace TemplateNamespace {
 
       if (elevate && OperatingSystem.IsWindows() && !WindowsServiceAdapter.IsAdministrator()) {
 
-        string[] args = new string[] { "--uninstall-service", this.ResolveServiceName(serviceName), "--elevate" };
-        int elevatedExitCode;
-        WindowsServiceAdapter.TryHandleServiceCommandlineArgs(args, out elevatedExitCode);
-        return (elevatedExitCode == (int)WindowsServiceExitCode.Success);
+        return this.RunElevated(_UninstallSwitchName, serviceName);
       }
 
       int exitCode = WindowsServiceAdapter.UninstallService(serviceName);
@@ -1973,15 +2187,68 @@ namespace TemplateNamespace {
     }
 
     /// <summary>
+    /// Starts the Windows service (requires administrative privileges).
+    /// </summary>
+    /// <param name="serviceName">technical service name (default: the service registered for this executable)</param>
+    /// <param name="elevate">request administrative privileges via UAC if necessary</param>
+    public bool StartService(string serviceName = null, bool elevate = false) {
+
+      if (elevate && OperatingSystem.IsWindows() && !WindowsServiceAdapter.IsAdministrator()) {
+        return this.RunElevated(_StartServiceSwitchName, serviceName);
+      }
+
+      int exitCode = WindowsServiceAdapter.StartService(serviceName);
+      return (exitCode == (int)WindowsServiceExitCode.Success);
+    }
+
+    /// <summary>
+    /// Stops the Windows service (requires administrative privileges).
+    /// </summary>
+    /// <param name="serviceName">technical service name (default: the service registered for this executable)</param>
+    /// <param name="elevate">request administrative privileges via UAC if necessary</param>
+    public bool StopService(string serviceName = null, bool elevate = false) {
+
+      if (elevate && OperatingSystem.IsWindows() && !WindowsServiceAdapter.IsAdministrator()) {
+        return this.RunElevated(_StopServiceSwitchName, serviceName);
+      }
+
+      int exitCode = WindowsServiceAdapter.StopService(serviceName);
+      return (exitCode == (int)WindowsServiceExitCode.Success);
+    }
+
+    /// <summary>
     /// Shows the registration and status of the Windows service.
     /// </summary>
-    /// <param name="serviceName">technical service name (default: executable name)</param>
+    /// <param name="serviceName">technical service name (default: the service registered for this executable)</param>
     public bool ServiceStatus(string serviceName = null) {
       int exitCode = WindowsServiceAdapter.PrintServiceStatus(serviceName);
       return (exitCode == (int)WindowsServiceExitCode.Success);
     }
 
-    private const string _InstallSwitchName = "--install-service";
+    private const string _InstallSwitchName = "InstallService";
+    private const string _UninstallSwitchName = "UninstallService";
+    private const string _StartServiceSwitchName = "StartService";
+    private const string _StopServiceSwitchName = "StopService";
+
+    /// <summary>
+    /// Runs the given service command in an elevated process (the service name is only passed if given,
+    /// so that the elevated process can resolve the service registered for this executable).
+    /// </summary>
+    private bool RunElevated(string command, string serviceName) {
+
+      List<string> args = new List<string>();
+      args.Add(command);
+
+      if (!string.IsNullOrWhiteSpace(serviceName)) {
+        args.Add(serviceName);
+      }
+
+      args.Add("--elevate");
+
+      int elevatedExitCode;
+      WindowsServiceAdapter.TryHandleServiceCommandlineArgs(args.ToArray(), out elevatedExitCode);
+      return (elevatedExitCode == (int)WindowsServiceExitCode.Success);
+    }
 
     /// <summary>
     /// Returns the given service name or the default service name.

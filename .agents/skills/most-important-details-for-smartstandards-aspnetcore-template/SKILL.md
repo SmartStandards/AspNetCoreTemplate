@@ -11,8 +11,10 @@ Verified against the source at package version 10.0.14 (2026-10-19; source read,
 
 | Artifact | Content |
 | --- | --- |
-| `dotnet/src/AspNetCoreTemplate` | Reference Web API; its `Program.cs` is the canonical startup pattern. |
-| `dotnet/src/WebApiDependencies.CheapInitializer` | Package `SmartStandards.WebApiDependencies` (consumed as `SmartStandards.WebApiDependencies.net10.0`), assembly `SmartStandards.WebApiDependencies.CheapInitializer`, namespace `Microsoft.AspNetCore`. `net10.0` only; requires ASP.NET Core. |
+| `dotnet/src/AspNetCoreTemplate` | Reference Web API; its `Program.Main.cs` is the canonical startup pattern (intentionally WITHOUT `SmartStandardsCheapInitializer`). |
+| `dotnet/src/WebApiDependencies.CheapInitializer` | Package `SmartStandards.WebApiDependencies` (consumed as `SmartStandards.WebApiDependencies.net10.0`), assembly `SmartStandards.WebApiDependencies.CheapInitializer`, namespace `Microsoft.AspNetCore`. `net10.0` only; requires ASP.NET Core. Subfolder `SelfHosting/` = namespace `Microsoft.AspNetCore.SelfHosting` (class `SmartStandardsSelfHosting`). |
+| `dotnet/src/WindowsServiceTemplate` | Windows service EXE without ASP.NET Core; T4 single files `WindowsServiceAdapter.cs`, `ConsoleAdapter.cs`. |
+| `dotnet/src/WindowsServiceWithAspNetCoreTemplate` | ASP.NET Core Web API installable as Windows service; T4 single files `SelfHostingCertificateGenerator.cs`, `WindowsServiceAspNetCoreAdapter.cs` (+ linked `WindowsServiceAdapter.cs`). |
 | `dotnet/src/AspNetCoreTemplate.Demo`, `AspNetCoreTemplateOLD`, `WebView2Template` | Demo, previous template and WebView2 template; not the reference pattern. |
 
 Classes: `LaunchProfileHelper` and `SmartStandardsLaunchProfileExtensions` (file `SmartStandardsLaunchProfileExtensions.cs`), `SmartStandardsCheapInitializer`, `UjmwSwaggerSetupExtensions`, `SmartStandardsSwaggerGenOptionsConfigurator`, `SmartStandardsSwaggerStartupFilter`, `SmartStandardsAuthTokenConfigDocumentFilter` (file `SwaggerSetupExtensions.cs`).
@@ -20,6 +22,16 @@ Classes: `LaunchProfileHelper` and `SmartStandardsLaunchProfileExtensions` (file
 ## Why Launch Profiles Need a Helper
 
 Visual Studio applies the selected profile of `Properties/launchSettings.json` (URLs, environment); IIS uses `web.config`. A directly started EXE ignores `launchSettings.json` and falls back to ASP.NET Core defaults (e.g. `http://localhost:5000`, environment `Production`). With the helper, a launcher or developer passes `LaunchProfile=<name>` on the command line and the application applies that profile itself while building the host.
+
+## Template Structure Rules (decided 2026-12)
+
+Templates must stay templates (updatable by copying a few files), so:
+
+- **Two halves per host:** `Program.Main.cs` = stable hosting half (only the basic IOC order, visible, calls to helpers - never larger generic logic); application wireup = `Program.cs` when both halves live in the same project, `Program.Configure.cs` when the application half is distributed via a shared project (`AspNetCoreTemplate.Demo.projitems`). Hooks: `OnConfigureServices` / `OnRunApplication` (ASP), `CreateWorkers` / `OnRegisterConsoleCommands` (WindowsServiceTemplate).
+- **Generic logic lives in exactly two places:** the NuGet package (ASP-only, never any Windows-service knowledge) or T4 single-file adapters (`WindowsServiceAdapter`, `WindowsServiceAspNetCoreAdapter`, `SelfHostingCertificateGenerator`, `WebViewAspNetCoreAdapter`). The two dimensions "installable as Windows service" and "ASP.NET Core web service" are combined by the glue adapter `WindowsServiceAspNetCoreAdapter`, not by code in `Program.Main.cs`.
+- **Initialization levels:** `SmartStandardsSelfHosting` (namespace `Microsoft.AspNetCore.SelfHosting`) creates/configures the host (content root, launch profile, branch files, Kestrel certificate) and is a *lower/earlier* level than `SmartStandardsCheapInitializer`, which only wires services and middlewares of an existing host. Keep them in separate classes/namespaces.
+- **Vanilla ASP template** (`AspNetCoreTemplate/Program.Main.cs`) stays explicit and minimal and demonstrates hosting without `SmartStandardsCheapInitializer` (only `LaunchProfileHelper` / `AddBranchSpecificConfigurationFiles`). Do not switch it to `CreateSelfHostingBuilder`.
+- Console hints are generic: `LaunchProfileHelper` prints the missing-profile hint itself (once, interactive only, suppressed by `--urls` / `ASPNETCORE_URLS`); `WindowsServiceAdapter.PrintInstallationHints(...)` prints the install/status/uninstall commandlines.
 
 ## Startup Pattern (`Program.Main`)
 
@@ -59,7 +71,8 @@ Shortcut for URLs only: `webHostBuilder.UseUrlsFromLaunchProfileIfRequested(args
 - **File lookup:** `launchSettings.json` is searched relative to the directory of the helper assembly (normally the output directory): `./`, `./Properties/`, `../Properties`, `../../Properties`. Set `Properties/launchSettings.json` to be copied to the output directory. If a profile was requested and no file is found, startup throws.
 - **Applied values - only these two:** the environment name from `environmentVariables.ASPNETCORE_ENVIRONMENT` (fallback `DOTNET_ENVIRONMENT`) and the listening URLs from `applicationUrl` (split at `;`).
 - **Not applied:** `commandName`, `launchBrowser`, `launchUrl`, `iisSettings`, and all other `environmentVariables` of the profile.
-- **No argument:** nothing is changed; ASP.NET Core defaults apply.
+- **No argument:** nothing is changed; ASP.NET Core defaults apply. `TryPickLaunchProfileFromCommandlineArgs` prints a hint once (interactive starts without `--urls` / `ASPNETCORE_URLS`).
+- **URL evaluation without a builder:** `LaunchProfileHelper.EvaluateListeningUrlsFromCommandlineArgs(args, out urls, out source)` (`--urls` > `LaunchProfile=` > `http://localhost:5000`), e.g. for install output.
 
 ## Branch-Specific Configuration Files
 

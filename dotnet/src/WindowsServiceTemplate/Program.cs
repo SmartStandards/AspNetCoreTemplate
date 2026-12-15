@@ -44,15 +44,10 @@ namespace TemplateNamespace {
 
   }
 
-  /// <summary>
-  /// Entry point which supports the following modes:
-  /// started by the SCM: runs the workers as Windows service;
-  /// '--install-service' / '--uninstall-service' / '--service-status': service administration;
-  /// 'Run': runs the workers in foreground (also on Linux/containers);
-  /// any other args: one-shot command invocation;
-  /// no args: interactive console.
-  /// </summary>
-  public static class Program {
+  // Program.cs = application specific half (workers + console commands);
+  // the stable hosting half (Main) lives in 'Program.Main.cs'.
+
+  public static partial class Program {
 
     /// <summary>
     /// Creates the workers which are executed in service and foreground mode.
@@ -64,32 +59,13 @@ namespace TemplateNamespace {
     }
 
     /// <summary>
-    /// Main entry point.
+    /// Registers the application specific commands of the interactive console / one-shot invocation.
     /// </summary>
-    public static int Main(string[] args) {
+    static partial void OnRegisterConsoleCommands(ConsoleAdapter consoleAdapter) {
 
-      if (WindowsServiceAdapter.IsRunningAsWindowsService()) {
-        WindowsServiceAdapter.RunAsWindowsService(CreateWorkers());
-        return 0;
-      }
-
-      int serviceExitCode;
-
-      if (WindowsServiceAdapter.TryHandleServiceCommandlineArgs(args, out serviceExitCode)) {
-        return serviceExitCode;
-      }
-
-      ConsoleAdapter consoleAdapter = new ConsoleAdapter();
       consoleAdapter.Title = "TemplateWindowsService (interactive mode)";
       consoleAdapter.RegisterInvokationTarget(new DemoCommands());
-      consoleAdapter.RegisterInvokationTarget(new WindowsServiceCommands());
 
-      if (args.Length > 0) {
-        return consoleAdapter.InvokeCommand(args);
-      }
-
-      consoleAdapter.EnterConsoleLoop();
-      return 0;
     }
 
   }

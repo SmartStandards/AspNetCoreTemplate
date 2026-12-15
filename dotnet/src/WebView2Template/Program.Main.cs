@@ -16,6 +16,8 @@ using System.Windows.Forms;
 
 namespace TemplateNamespace {
 
+  // Program.Main.cs = stable hosting half; the application specific half lives in 'Program.Configure.cs'.
+
   public static partial class Program {
 
     internal static WebViewAspNetCoreAdapter _AspApplication;

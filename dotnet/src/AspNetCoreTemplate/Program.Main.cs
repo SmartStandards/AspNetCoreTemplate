@@ -7,6 +7,9 @@ using System.Web.UJMW;
 
 namespace TemplateNamespace {
 
+  // Program.Main.cs = stable hosting half (intentionally WITHOUT 'SmartStandardsCheapInitializer' - shows the plain ASP.NET Core order).
+  // The application specific half (OnConfigureServices / OnRunApplication) lives in 'Program.Configure.cs'.
+
   public static partial class Program {
 
     static partial void OnConfigureServices(

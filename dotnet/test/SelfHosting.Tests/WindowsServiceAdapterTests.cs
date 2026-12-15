@@ -52,7 +52,7 @@ namespace TemplateNamespace.Tests {
         Assert.Inconclusive("Windows only.");
       }
 
-      string[] args = new string[] { "--service-status", "SelfHostingTests_" + Guid.NewGuid().ToString("N") };
+      string[] args = new string[] { "ServiceStatus", "SelfHostingTests_" + Guid.NewGuid().ToString("N") };
 
       bool handled = WindowsServiceAdapter.TryHandleServiceCommandlineArgs(args, out int exitCode);
 
@@ -67,7 +67,7 @@ namespace TemplateNamespace.Tests {
         Assert.Inconclusive("Requires a Windows process without administrative privileges (would create a real rule otherwise).");
       }
 
-      string[] args = new string[] { "--open-firewall", "SelfHostingTests_Firewall" };
+      string[] args = new string[] { "OpenFirewall", "SelfHostingTests_Firewall" };
 
       bool handled = WindowsServiceAdapter.TryHandleServiceCommandlineArgs(args, out int exitCode);
 
@@ -82,12 +82,60 @@ namespace TemplateNamespace.Tests {
         Assert.Inconclusive("Requires a Windows process without administrative privileges (would delete a real rule otherwise).");
       }
 
-      string[] args = new string[] { "--close-firewall", "SelfHostingTests_Firewall" };
+      string[] args = new string[] { "CloseFirewall", "SelfHostingTests_Firewall" };
 
       bool handled = WindowsServiceAdapter.TryHandleServiceCommandlineArgs(args, out int exitCode);
 
       Assert.IsTrue(handled);
       Assert.AreEqual((int)WindowsServiceExitCode.AccessDenied, exitCode);
+    }
+
+    [TestMethod]
+    public void TryHandleServiceCommandlineArgs_StartUnknownService_ReturnsOperationFailed() {
+
+      if (!OperatingSystem.IsWindows()) {
+        Assert.Inconclusive("Windows only.");
+      }
+
+      string[] args = new string[] { "StartService", "SelfHostingTests_" + Guid.NewGuid().ToString("N") };
+
+      bool handled = WindowsServiceAdapter.TryHandleServiceCommandlineArgs(args, out int exitCode);
+
+      Assert.IsTrue(handled);
+      Assert.AreEqual((int)WindowsServiceExitCode.OperationFailed, exitCode);
+    }
+
+    [TestMethod]
+    public void TryHandleServiceCommandlineArgs_StopUnknownService_ReturnsOperationFailed() {
+
+      if (!OperatingSystem.IsWindows()) {
+        Assert.Inconclusive("Windows only.");
+      }
+
+      string[] args = new string[] { "stopservice", "SelfHostingTests_" + Guid.NewGuid().ToString("N") };
+
+      bool handled = WindowsServiceAdapter.TryHandleServiceCommandlineArgs(args, out int exitCode);
+
+      Assert.IsTrue(handled);
+      Assert.AreEqual((int)WindowsServiceExitCode.OperationFailed, exitCode);
+    }
+
+    [TestMethod]
+    public void TryHandleServiceCommandlineArgs_OldDashedSwitch_IsNoLongerHandled() {
+
+      bool handled = WindowsServiceAdapter.TryHandleServiceCommandlineArgs(new string[] { "--service-status" }, out int exitCode);
+
+      Assert.IsFalse(handled);
+      Assert.AreEqual(0, exitCode);
+    }
+
+    [TestMethod]
+    public void FindServiceNamesOfCurrentExecutable_InTestRunner_ReturnsEmptyArray() {
+
+      string[] serviceNames = WindowsServiceAdapter.FindServiceNamesOfCurrentExecutable();
+
+      Assert.IsNotNull(serviceNames);
+      Assert.AreEqual(0, serviceNames.Length);
     }
 
     [TestMethod]
@@ -104,13 +152,13 @@ namespace TemplateNamespace.Tests {
     public void Parse_FullInstallCommandline_SplitsAllParts() {
 
       string[] args = new string[] {
-        "--install-service", "MySvc", "My Display", "LaunchProfile=SelfHost",
+        "InstallService", "MySvc", "My Display", "LaunchProfile=SelfHost",
         "--start", "--start-type", "delayed-auto", "--description", "Some text", "--no-firewall-rule", "--force"
       };
 
       object[] parsed = Parse(args);
 
-      Assert.AreEqual("--install-service", parsed[1]);
+      Assert.AreEqual("InstallService", parsed[1]);
       Assert.AreEqual("MySvc", parsed[2]);
       Assert.AreEqual("My Display", parsed[3]);
       Assert.AreEqual("Some text", parsed[4]);
@@ -126,9 +174,9 @@ namespace TemplateNamespace.Tests {
     [TestMethod]
     public void Parse_InstallWithoutName_ForwardsKeyValueArgument() {
 
-      object[] parsed = Parse(new string[] { "--install-service", "LaunchProfile=SelfHost", "--elevate" });
+      object[] parsed = Parse(new string[] { "InstallService", "LaunchProfile=SelfHost", "--elevate" });
 
-      Assert.AreEqual("--install-service", parsed[1]);
+      Assert.AreEqual("InstallService", parsed[1]);
       Assert.IsNull(parsed[2]);
       Assert.IsNull(parsed[3]);
       Assert.IsTrue((bool)parsed[7], "elevate");
@@ -138,9 +186,9 @@ namespace TemplateNamespace.Tests {
     [TestMethod]
     public void Parse_UninstallTakesOnlyOnePositionalArgument() {
 
-      object[] parsed = Parse(new string[] { "--uninstall-service", "MySvc", "Other", "--remove-ca" });
+      object[] parsed = Parse(new string[] { "UninstallService", "MySvc", "Other", "--remove-ca" });
 
-      Assert.AreEqual("--uninstall-service", parsed[1]);
+      Assert.AreEqual("UninstallService", parsed[1]);
       Assert.AreEqual("MySvc", parsed[2]);
       Assert.IsNull(parsed[3]);
       CollectionAssert.AreEqual(new string[] { "Other", "--remove-ca" }, (string[])parsed[11]);
@@ -149,20 +197,33 @@ namespace TemplateNamespace.Tests {
     [TestMethod]
     public void Parse_CommandIsCaseInsensitiveAndNormalized() {
 
-      object[] parsed = Parse(new string[] { "--OPEN-FIREWALL", "MyRule" });
+      object[] parsed = Parse(new string[] { "OPENFIREWALL", "MyRule" });
 
-      Assert.AreEqual("--open-firewall", parsed[1]);
+      Assert.AreEqual("OpenFirewall", parsed[1]);
       Assert.AreEqual("MyRule", parsed[2]);
     }
 
     [TestMethod]
     public void Parse_OptionEndsPositionalArguments() {
 
-      object[] parsed = Parse(new string[] { "--install-service", "--start", "MySvc" });
+      object[] parsed = Parse(new string[] { "InstallService", "--start", "MySvc" });
 
       Assert.IsNull(parsed[2]);
       Assert.IsTrue((bool)parsed[8], "start");
       CollectionAssert.AreEqual(new string[] { "MySvc" }, (string[])parsed[11]);
+    }
+
+    [TestMethod]
+    public void Parse_StartAndStopServiceTakeOptionalName() {
+
+      object[] startParsed = Parse(new string[] { "startSERVICE", "MySvc", "--elevate" });
+      object[] stopParsed = Parse(new string[] { "StopService" });
+
+      Assert.AreEqual("StartService", startParsed[1]);
+      Assert.AreEqual("MySvc", startParsed[2]);
+      Assert.IsTrue((bool)startParsed[7], "elevate");
+      Assert.AreEqual("StopService", stopParsed[1]);
+      Assert.IsNull(stopParsed[2]);
     }
 
     [TestMethod]
@@ -274,7 +335,7 @@ namespace TemplateNamespace.Tests {
     public void InstallContext_HasSwitch_IsCaseInsensitiveAndExact() {
 
       WindowsServiceInstallContext context = new WindowsServiceInstallContext(
-        "Svc", @"C:\Svc.exe", new string[] { "LaunchProfile=SelfHost" }, new string[] { "--uninstall-service", "--REMOVE-CA" }
+        "Svc", @"C:\Svc.exe", new string[] { "LaunchProfile=SelfHost" }, new string[] { "UninstallService", "--REMOVE-CA" }
       );
 
       Assert.IsTrue(context.HasSwitch("--remove-ca"));
