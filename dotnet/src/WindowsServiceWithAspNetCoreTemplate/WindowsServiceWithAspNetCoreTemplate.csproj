@@ -1,10 +1,10 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>TemplateWindowsServiceWebApi</AssemblyName>
     <RootNamespace>TemplateNamespace</RootNamespace>
-    <Version>10.0.20</Version>
+    <Version>10.0.23</Version>
     <Description>ASP.NET Core Web API which can be hosted by double-click, in IIS or as Windows service (incl. firewall rule and self-generated HTTPS certificates).</Description>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
