@@ -57,7 +57,7 @@ namespace Microsoft.AspNetCore {
       ILoggerFactory loggerFactory = services.GetRequiredService<ILoggerFactory>();
 
       // Configure the HTTP request pipeline.
-      if (environment.IsDevelopment()) {
+      if (!config.IsProdMode(environment)) {
         //app.MapOpenApi();
       }
 
@@ -66,9 +66,8 @@ namespace Microsoft.AspNetCore {
 
       app.UseAmbientFieldAdapterMiddleware();
 
-      if (!config.GetValue<bool>("ProdMode")) {
-        app.UseDeveloperExceptionPage();
-      }
+      //normally already done by the canonical 'Program.Main' (idempotent - only for hosts with an older Main)
+      app.UseDeveloperExceptionPageUnlessProdMode(config);
 
       app.UseHttpsRedirection();
 

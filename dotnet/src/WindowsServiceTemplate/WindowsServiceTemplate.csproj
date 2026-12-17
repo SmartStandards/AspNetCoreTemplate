@@ -34,8 +34,6 @@
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <!-- optional: UJMW over stdio (coexistence with the ConsoleAdapter via the pass-through keyword 'UJMW?') -->
     <PackageReference Include="UJMW.CommandLineFacade" Version="5.8.1" />
-    <!-- UJMW stdio bridge; coexists with the ConsoleAdapter via its keyword-triggered pass-through mode (keyword 'UJMW?') -->
-    <PackageReference Include="UJMW.CommandLineFacade" Version="5.8.1" />
   </ItemGroup>
 
   <ItemGroup>

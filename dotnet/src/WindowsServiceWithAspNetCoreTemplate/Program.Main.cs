@@ -42,6 +42,9 @@ namespace TemplateNamespace {
 
       WebApplication app = builder.Build();
 
+      //setting 'ProdMode' (missing = derived from the environment name, see 'IsProdMode')
+      app.UseDeveloperExceptionPageUnlessProdMode(config);
+
       WindowsServiceAspNetCoreAdapter.UseSelfHostingMiddlewares(app);
 
       app.UseDefaultFiles();

@@ -70,16 +70,22 @@ namespace TemplateNamespace {
       //webHostEnvironment.ContentRootFileProvider
       //webHostEnvironment.WebRootFileProvider
       //webHostEnvironment.ApplicationName
-      //webHostEnvironment.IsDevelopment();
-      //webHostEnvironment.IsProduction();
+      //webHostEnvironment.IsDevelopment(); //DO NOT USE - can't express 1:n, use 'config.IsProdMode(...)' instead
+      //webHostEnvironment.IsProduction();  //DO NOT USE - use 'config.IsProdMode(...)' instead
 
       IConfiguration config = builder.Configuration;
+
+      //DI validation, user secrets, static web assets also for 'Private'/'Internal' (+ guard: 'ProdMode' vs. 'Development')
+      builder.ApplyDevelopmentDefaultsUnlessProdMode();
 
       OnConfigureServices(builder.Services, config);
 
       WebApplication app = builder.Build();
       // :IHost 
       // :IApplicationBuilder
+
+      //setting 'ProdMode' (missing = derived from the environment name, see 'IsProdMode')
+      app.UseDeveloperExceptionPageUnlessProdMode(config);
 
       //ushell hosting ook, aber nicht zus dateien
       app.UseDefaultFiles();

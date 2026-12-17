@@ -63,7 +63,7 @@ namespace TemplateNamespace {
       //ILoggerFactory loggerFactory = services.GetRequiredService<ILoggerFactory>();
 
       //// Configure the HTTP request pipeline.
-      //if (environment.IsDevelopment()) {
+      //if (!config.IsProdMode(environment)) {
       //  //app.MapOpenApi();
       //}
 
@@ -72,9 +72,8 @@ namespace TemplateNamespace {
 
       ////app.UseAmbientFieldAdapterMiddleware();
 
-      //if (!config.GetValue<bool>("ProdMode")) {
-      //  app.UseDeveloperExceptionPage();
-      //}
+      ////already done by the canonical 'Program.Main' (idempotent)
+      //app.UseDeveloperExceptionPageUnlessProdMode(config);
 
       //app.UseHttpsRedirection();
 

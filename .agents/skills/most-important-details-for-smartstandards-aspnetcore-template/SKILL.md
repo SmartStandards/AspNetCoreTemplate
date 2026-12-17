@@ -1,11 +1,11 @@
 ---
 name: most-important-details-for-smartstandards-aspnetcore-template
-description: Mandatory compact entry skill for SmartStandards.AspNetCoreTemplate and its package SmartStandards.WebApiDependencies (.NET 10) - Program.Main startup pattern, LaunchProfileHelper (applying a launchSettings.json profile when an EXE is started directly with "LaunchProfile=<name>"), branch-specific appsettings files, and the SmartStandardsCheapInitializer. Use before changing code in this repository, and when writing or debugging Program.Main of a SmartStandards-style ASP.NET Core Web API, when a service behaves differently started from Visual Studio vs. as EXE (e.g. falls back to port 5000), when appsettings.<Branch>.json files are involved, or when hosting an ASP.NET Core application in-memory inside WebView2 desktop windows (WebView2Template / WebViewAspNetCoreAdapter).
+description: Mandatory compact entry skill for SmartStandards.AspNetCoreTemplate and its package SmartStandards.WebApiDependencies (.NET 10) - Program.Main startup pattern, LaunchProfileHelper (applying a launchSettings.json profile when an EXE is started directly with "LaunchProfile=<name>"), exposure levels Private/Internal/Public as launch profiles, the setting ProdMode (explicit replacement for IsDevelopment, drives the developer exception page), branch-specific appsettings files, and the SmartStandardsCheapInitializer. Use before changing code in this repository, and when writing or debugging Program.Main of a SmartStandards-style ASP.NET Core Web API, when deciding what is "development" behavior, when a service behaves differently started from Visual Studio vs. as EXE (e.g. falls back to port 5000), when appsettings.<Branch>.json files are involved, or when hosting an ASP.NET Core application in-memory inside WebView2 desktop windows (WebView2Template / WebViewAspNetCoreAdapter).
 ---
 
 # Most important details for SmartStandards.AspNetCoreTemplate
 
-Verified against the source at package version 10.0.14 (2026-10-19; source read, no runtime test).
+Verified against the source at package version 10.0.14 (2026-10-19; source read, no runtime test). `ProdMode` / exposure levels: source after 10.0.20 (2026-12-17, unit tests `ProdModeTests`).
 
 ## Artifacts
 
@@ -17,7 +17,7 @@ Verified against the source at package version 10.0.14 (2026-10-19; source read,
 | `dotnet/src/WindowsServiceWithAspNetCoreTemplate` | ASP.NET Core Web API installable as Windows service; T4 single files `SelfHostingCertificateGenerator.cs`, `WindowsServiceAspNetCoreAdapter.cs` (+ linked `WindowsServiceAdapter.cs`). |
 | `dotnet/src/AspNetCoreTemplate.Demo`, `AspNetCoreTemplateOLD`, `WebView2Template` | Demo, previous template and WebView2 template; not the reference pattern. |
 
-Classes: `LaunchProfileHelper` and `SmartStandardsLaunchProfileExtensions` (file `SmartStandardsLaunchProfileExtensions.cs`), `SmartStandardsCheapInitializer`, `UjmwSwaggerSetupExtensions`, `SmartStandardsSwaggerGenOptionsConfigurator`, `SmartStandardsSwaggerStartupFilter`, `SmartStandardsAuthTokenConfigDocumentFilter` (file `SwaggerSetupExtensions.cs`).
+Classes: `LaunchProfileHelper` and `SmartStandardsLaunchProfileExtensions` (file `SmartStandardsLaunchProfileExtensions.cs`), `SmartStandardsProdModeExtensions`, `SmartStandardsCheapInitializer`, `UjmwSwaggerSetupExtensions`, `SmartStandardsSwaggerGenOptionsConfigurator`, `SmartStandardsSwaggerStartupFilter`, `SmartStandardsAuthTokenConfigDocumentFilter` (file `SwaggerSetupExtensions.cs`).
 
 ## Why Launch Profiles Need a Helper
 
@@ -60,9 +60,46 @@ builder.AddBranchSpecificConfigurationFiles();
 if (launchProfileHelper.TryGetUrlsFromLaunchProfile(explicitLaunchProfile, out string[] explicitUrls)) {
   builder.WebHost.UseUrls(explicitUrls);
 }
+
+// ... IConfiguration config = builder.Configuration;
+builder.ApplyDevelopmentDefaultsUnlessProdMode();
+// ... OnConfigureServices(builder.Services, config);
+WebApplication app = builder.Build();
+
+//setting 'ProdMode' (missing = derived from the environment name, see 'IsProdMode')
+app.UseDeveloperExceptionPageUnlessProdMode(config);
+
+app.UseDefaultFiles();
+// ... OnRunApplication(...); app.Run();
 ```
 
 Shortcut for URLs only: `webHostBuilder.UseUrlsFromLaunchProfileIfRequested(args)` (see pitfalls).
+
+## Exposure Levels, Launch Profiles and `ProdMode` (decided 2026-12)
+
+**Exposure level** is the shared mental model for "which world am I working in". It applies equally to addressing data backgrounds (databases) and services (endpoint resolving), and it is the name of the launch profile and of the ASP.NET Core environment:
+
+| Exposure level | Meaning | Data background | Services | `ProdMode` default |
+| --- | --- | --- | --- | --- |
+| `Private` | Only on my machine (default profile of a developer). | Private (local) database, may be broken at any time. | Started locally; unknown targets fail loudly instead of falling back. | `false` |
+| `Internal` | Shared work at lab level, no functional guarantee. | Shared development database. | Shared development/lab infrastructure. | `false` |
+| `Public` | What end users work with ("the one" original of the deployed system). | Productive / standard database. | Productive infrastructure. | `true` |
+
+- Further, explicitly named levels (e.g. a special data background defined by an administrator) are allowed; they count as `ProdMode = true` unless configured otherwise.
+- A semantic target that is deliberately split uses a dot suffix (`<Target>@Public.Common`); the location with the most movement, which is addressed automatically, gets the name without suffix (design decision per target).
+- Templates: `AspNetCoreTemplate` has the profiles `Private` and `Internal`; `WindowsServiceWithAspNetCoreTemplate` has `Private` and `SelfHost` (environment `Production`). Settings files: `appsettings.Private.json`, `appsettings.Internal.json` (plus branch variants).
+
+**`ProdMode` replaces `IsDevelopment()`.** `IsDevelopment()` recognizes exactly one environment name, but "development" is 1:n (`Private` and `Internal` are both development). Therefore every development-only capability is bound to the explicit setting `ProdMode` (top-level key in the appsettings), evaluated by `config.IsProdMode(environment)` (class `SmartStandardsProdModeExtensions`):
+
+1. Setting present -> its value (`true` / `false`, case-insensitive; anything else throws at startup).
+2. Setting missing -> `false` for the well-known non-prod environments `Development`, `Dev`, `Local`, `Internal`, `Private` (case-insensitive), `true` for every other environment, including `Production` and a missing name (fail-safe).
+
+- Do not call `IsDevelopment()` / `IsProduction()` in application code; use `IsProdMode`. `Local` and `Dev` are only accepted as legacy names.
+- `app.UseDeveloperExceptionPageUnlessProdMode(config)` is called by the canonical `Program.Main` directly after `Build()`. It is idempotent (marker in `IApplicationBuilder.Properties`), so the CheapInitializer can call it too for hosts with an older `Main`.
+- **Guard:** `ProdMode = true` while the environment is `Development` (`IsDevelopment()` is true) throws `InvalidOperationException` at startup - the framework would silently activate development behavior. Consequently `ProdMode: true` in `appsettings.Development.json` is forbidden; fix it by setting `false` or by finding out why the environment is `Development`.
+- `builder.ApplyDevelopmentDefaultsUnlessProdMode()` (called by the canonical `Program.Main` after the configuration files and before `OnConfigureServices`, and by `CreateSelfHostingBuilder`) applies the builder-phase defaults that ASP.NET Core binds to the environment name `Development` to every environment with `ProdMode = false`: DI validation (`ValidateScopes`, `ValidateOnBuild`), user secrets (only if the application assembly has a `UserSecretsId` and the secrets file exists; inserted before the environment variables source, i.e. same precedence as the framework), static web assets. It also evaluates the guard fail-fast.
+- Still not controllable by `ProdMode`: the implicit developer exception page of `WebApplication` for `Development` (harmless thanks to the guard). Prefer the exposure level names over `Development`.
+- `WebViewAspNetCoreAdapter` hard-codes the environment `Development`, so `ProdMode: true` in a WebView2 host throws via the guard.
 
 ## LaunchProfileHelper Behavior
 
@@ -87,7 +124,7 @@ Precedence (later wins): `appsettings.json` → `appsettings.<Environment>.json`
 
 ## SmartStandardsCheapInitializer (Overview)
 
-`SmartStandardsCheapInitializer.OnConfigureServices` / `OnRunApplication` provide a default wiring: SmartStandards logging, `IpBasedClientGuard`, controllers, UJMW (`UseCombinedDynamicAssembly`), SmartStandards-flavored Swagger (`AddSwaggerGenSmartStandardsFlavored`), static files, SmartAmbience `UseAmbientFieldAdapterMiddleware`, developer exception page unless setting `ProdMode` is `true`, HTTPS redirection, permissive CORS, authorization, `MapControllers`.
+`SmartStandardsCheapInitializer.OnConfigureServices` / `OnRunApplication` provide a default wiring: SmartStandards logging, `IpBasedClientGuard`, controllers, UJMW (`UseCombinedDynamicAssembly`), SmartStandards-flavored Swagger (`AddSwaggerGenSmartStandardsFlavored`), static files, SmartAmbience `UseAmbientFieldAdapterMiddleware`, developer exception page via `UseDeveloperExceptionPageUnlessProdMode` (no-op when `Program.Main` already applied it; see `ProdMode` above), HTTPS redirection, permissive CORS, authorization, `MapControllers`.
 
 ## IpBasedClientGuard (allow list and call limits)
 

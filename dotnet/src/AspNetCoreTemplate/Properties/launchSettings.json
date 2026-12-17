@@ -1,20 +1,20 @@
 {
   "profiles": {
-    "Local": {
+    "Private": {
       "commandName": "Project",
       "launchBrowser": true,
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Local"
+        "ASPNETCORE_ENVIRONMENT": "Private"
       },
       "dotnetRunMessages": true,
       "applicationUrl": "https://localhost:7251;http://localhost:5202",
       "hotReloadEnabled": false
     },
-    "Infra": {
+    "Internal": {
       "commandName": "Project",
       "launchBrowser": true,
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Infra"
+        "ASPNETCORE_ENVIRONMENT": "Internal"
       },
       "dotnetRunMessages": true,
       "applicationUrl": "https://localhost:7255;http://localhost:5205",

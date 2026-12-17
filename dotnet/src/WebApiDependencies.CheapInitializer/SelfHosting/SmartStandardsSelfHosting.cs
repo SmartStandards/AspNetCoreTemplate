@@ -25,7 +25,8 @@ namespace Microsoft.AspNetCore.SelfHosting {
     /// (Visual Studio, double-click, shortcut / other current directory, Windows service, IIS):
     /// 1. the content root is moved to the EXE directory if the current directory contains no 'appsettings.json' but the EXE directory does,
     /// 2. a 'LaunchProfile=name' argument selects environment name and URLs from the 'launchSettings.json',
-    /// 3. branch specific 'appsettings.(Environment.)Branch.json' files are added.
+    /// 3. branch specific 'appsettings.(Environment.)Branch.json' files are added,
+    /// 4. the development defaults are applied unless 'ProdMode' (see 'ApplyDevelopmentDefaultsUnlessProdMode').
     /// </summary>
     public static WebApplicationBuilder CreateSelfHostingBuilder(string[] args) {
 
@@ -69,6 +70,8 @@ namespace Microsoft.AspNetCore.SelfHosting {
       if (launchProfileHelper.TryGetUrlsFromLaunchProfile(explicitLaunchProfile, out string[] explicitUrls)) {
         builder.WebHost.UseUrls(explicitUrls);
       }
+
+      builder.ApplyDevelopmentDefaultsUnlessProdMode();
 
       return builder;
     }
